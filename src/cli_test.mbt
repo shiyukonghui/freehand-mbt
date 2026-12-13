@@ -234,6 +234,8 @@ async test "calltrace: a model call records a response frame" {
   let mut cfg = agent.cfg.val
   match cfg {
     Json::Object(fields) => {
+      // One attempt keeps the trace to a single request/response pair.
+      fields["stream_max_retries"] = jnum(0.0)
       for k in ["api_base", "auth", "api_key_env", "stream"] {
         fields[k] = match unreachable_cfg() {
           Json::Object(u) => match u.get(k) {
@@ -248,7 +250,7 @@ async test "calltrace: a model call records a response frame" {
     _ => ()
   }
   agent.cfg.val = cfg
-  // The sender degrades an unreachable service to a null step, so the call returns instead of raising.
+  // The sender raises on an unreachable service, so the call fails and leaves a frame saying so.
   try {
     ignore(agent.call_model())
   } catch {
@@ -279,10 +281,61 @@ async test "calltrace: a model call records a response frame" {
   }
   assert_eq(request_n, 1)
   assert_eq(response_n, request_n)
-  // The degraded reply still completes the call, so the frame says ok with no tokens.
-  assert_eq(ok, true)
-  assert_eq(status, 200)
+  // The failed call is recorded as not ok, with the status it ended on and no tokens.
+  assert_eq(ok, false)
+  assert_eq(status, 0)
   assert_eq(total, 0)
+}
+///|
+async test "providers: prov_send raises the sender's error instead of returning null" {
+  let dir = test_temp("prov-send-raise")
+  let agent = Agent::new(dir)
+  // An address that cannot answer makes the sender raise without reaching a service.
+  let cfg = match agent.cfg.val {
+    Json::Object(fields) => {
+      fields["api_base"] = jstrv("http://127.0.0.1:1/v1")
+      jobj(fields)
+    }
+    _ => agent.cfg.val
+  }
+  agent.cfg.val = cfg
+  let raised = try {
+    ignore(prov_send(agent, None, "chat"))
+    ""
+  } catch {
+    e => e.to_string()
+  }
+  // A null reply would look like a successful answer, so the sender's failure has to reach the caller.
+  assert_eq(raised.length() > 0, true)
+}
+///|
+async test "calltrace: a success frame carries the truncated response body" {
+  let dir = test_temp("trace-body")
+  let agent = Agent::new(dir)
+  agent.sending(obj([("input", jarr([jstrv("a")]))]), "input")
+  // A 200 reply with an empty output: long enough that the recorded body must be cut.
+  let out = obj([("error", jnullv()), ("status", jnum(200.0)), ("output", jarr([])),
+    ("padding", jstrv("x".repeat(1000)))])
+  let usage = obj([("input_tokens", jnum(0.0)), ("output_tokens", jnum(0.0)), ("total_tokens", jnum(0.0))])
+  agent.outcome(true, obj([("status", jnum(200.0)), ("usage", usage),
+    ("body", jstrv(cut(out.stringify(), 400)))]))
+  let lines = split_lines(read_text(trace_dir(dir) + "/requests.jsonl"))
+  let mut body = ""
+  for line in lines {
+    match parse(line.to_string_view()) {
+      Some(f) => {
+        if jstr(jget(f, "kind")).unwrap_or("") == "response" {
+          body = jstr(jget(f, "body")).unwrap_or("")
+        }
+      }
+      None => ()
+    }
+  }
+  let full = out.stringify()
+  assert_eq(body, cut(full, 400))
+  // The recorded body is the truncated original, not the whole reply.
+  assert_eq(body.length(), 400)
+  assert_eq(full.length() > body.length(), true)
 }
 ///|
 async test "calltrace: a give-up frame carries the status, the retries and the reason" {
@@ -618,4 +671,27 @@ async test "turn: a bash call moves bash_calls with tool_calls" {
   agent.count_tool_call("edit")
   assert_eq(meta_num(agent, "bash_calls"), 1)
   assert_eq(meta_num(agent, "tool_calls"), 2)
+}
+
+///|
+async test "status line: the meta counts are printed as they are" {
+  let agent = Agent::new(test_temp("status-line"))
+  // The exact meta of the fmb12 run whose log showed inflated numbers and a phantom price.
+  agent.meta.val = obj([
+    ("turn", jnum(1.0)),
+    ("model_calls", jnum(1.0)),
+    ("input_tokens", jnum(722.0)),
+    ("cached_tokens", jnum(0.0)),
+    ("output_tokens", jnum(33.0)),
+    ("reasoning_tokens", jnum(28.0)),
+    ("cost_usd", jnum(0.0)),
+    ("last_context_tokens", jnum(722.0)),
+    ("cost_known", jboolv(true)),
+  ])
+  let line = agent.status_line()
+  // Grouping or scaling these counts is what put 555050 in the log and the model's context.
+  assert_eq(line.contains("context 722 tokens"), true)
+  assert_eq(line.contains("total in 722 (cached 0) out 33"), true)
+  // A zero cost is unknown, not a price, so no currency is shown at all.
+  assert_eq(line.contains("$"), false)
 }

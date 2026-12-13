@@ -174,9 +174,13 @@ fn truncate_middle(text : String, limit : Int32, full_path : String) -> String {
 ///|
 pub fn Agent::status_line(self : Agent) -> String {
   let m = self.meta.val
+  // A zero cost is not a measurement, so it is left out instead of printed as a price.
   let cost = match m {
     Json::Object(fields) => match fields.get("cost_known") {
-      Some(Json::True) => " | $" + format_num(json_number_of_opt(fields.get("cost_usd")))
+      Some(Json::True) => {
+        let usd = json_number_of_opt(fields.get("cost_usd"))
+        if usd > 0 { " | $" + format_num(usd) } else { "" }
+      }
       _ => ""
     }
     _ => ""
@@ -210,7 +214,10 @@ pub fn Agent::status_line(self : Agent) -> String {
     _ => None
   })
   let elapsed_s = ((now_ts() - t0.to_double()) / 60.0).to_string()
-  "[harness] turn " + turn.to_string() + " | context " + comma(ctx) + window + " tokens | total in " + comma(inp) + " (cached " + comma(cached) + ") out " + comma(out) + cost + " | " + elapsed_s + " min elapsed"
+  // The meta counts are reported as they are; grouping or scaling them would misreport the usage.
+  "[harness] turn " + turn.to_string() + " | context " + ctx.to_string() + window + " tokens | total in " +
+    inp.to_string() + " (cached " + cached.to_string() + ") out " + out.to_string() + cost + " | " +
+    elapsed_s + " min elapsed"
 }
 fn format_num(v : Int32) -> String {
   comma(v)
