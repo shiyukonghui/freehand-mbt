@@ -204,6 +204,127 @@ async test "calltrace: a request line records keep and add" {
   }
   assert_eq(add, 2)
 }
+///|
+/// A config whose address cannot answer, so a call runs without reaching a service.
+fn unreachable_cfg() -> Json {
+  obj([
+    ("api_base", jstrv("http://127.0.0.1:1/v1")),
+    ("auth", jstrv("api_key")),
+    ("api_key_env", jnullv()),
+    ("stream", jboolv(false)),
+  ])
+}
+
+///|
+/// The number inside a frame's field, or -1 when it is missing.
+fn frame_num(frame : Json, key : String) -> Int {
+  match frame {
+    Json::Object(fields) => match fields.get(key) {
+      Some(Json::Number(d, ..)) => d.to_int()
+      _ => -1
+    }
+    _ => -1
+  }
+}
+
+///|
+async test "calltrace: a model call records a response frame" {
+  let dir = test_temp("trace-call")
+  let agent = Agent::new(dir)
+  let mut cfg = agent.cfg.val
+  match cfg {
+    Json::Object(fields) => {
+      for k in ["api_base", "auth", "api_key_env", "stream"] {
+        fields[k] = match unreachable_cfg() {
+          Json::Object(u) => match u.get(k) {
+            Some(v) => v
+            None => jnullv()
+          }
+          _ => jnullv()
+        }
+      }
+      cfg = jobj(fields)
+    }
+    _ => ()
+  }
+  agent.cfg.val = cfg
+  // The sender degrades an unreachable service to a null step, so the call returns instead of raising.
+  try {
+    ignore(agent.call_model())
+  } catch {
+    _ => ()
+  }
+  let lines = split_lines(read_text(trace_dir(dir) + "/requests.jsonl"))
+  let mut request_n = -1
+  let mut response_n = -1
+  let mut ok = true
+  let mut status = -1
+  let mut total = -1
+  for line in lines {
+    match parse(line.to_string_view()) {
+      Some(f) => {
+        let kind = jstr(jget(f, "kind")).unwrap_or("")
+        if kind == "request" {
+          request_n = frame_num(f, "n")
+        }
+        if kind == "response" {
+          response_n = frame_num(f, "n")
+          ok = jbool(jget(f, "ok")).unwrap_or(false)
+          status = frame_num(f, "status")
+          total = frame_num(jget(f, "usage").unwrap_or(jnullv()), "total_tokens")
+        }
+      }
+      None => ()
+    }
+  }
+  assert_eq(request_n, 1)
+  assert_eq(response_n, request_n)
+  // The degraded reply still completes the call, so the frame says ok with no tokens.
+  assert_eq(ok, true)
+  assert_eq(status, 200)
+  assert_eq(total, 0)
+}
+///|
+async test "calltrace: a give-up frame carries the status, the retries and the reason" {
+  let dir = test_temp("trace-giveup")
+  let agent = Agent::new(dir)
+  agent.sending(obj([("input", jarr([jstrv("a")]))]), "input")
+  agent.outcome(false, gave_up_extra(3, 429, "retries_exhausted"))
+  let lines = split_lines(read_text(trace_dir(dir) + "/requests.jsonl"))
+  let mut request_n = -1
+  let mut response_n = -1
+  let mut ok = true
+  let mut status = -1
+  let mut retries = -1
+  let mut reason = ""
+  let mut total = -1
+  for line in lines {
+    match parse(line.to_string_view()) {
+      Some(f) => {
+        let kind = jstr(jget(f, "kind")).unwrap_or("")
+        if kind == "request" {
+          request_n = frame_num(f, "n")
+        }
+        if kind == "response" {
+          response_n = frame_num(f, "n")
+          ok = jbool(jget(f, "ok")).unwrap_or(false)
+          status = frame_num(f, "status")
+          retries = frame_num(f, "retries")
+          reason = jstr(jget(f, "reason")).unwrap_or("")
+          total = frame_num(jget(f, "usage").unwrap_or(jnullv()), "total_tokens")
+        }
+      }
+      None => ()
+    }
+  }
+  assert_eq(request_n, 1)
+  assert_eq(response_n, request_n)
+  assert_eq(ok, false)
+  assert_eq(status, 429)
+  assert_eq(retries, 3)
+  assert_eq(reason, "retries_exhausted")
+  assert_eq(total, 0)
+}
 fn test_temp(name : String) -> String {
   let root = match @env.get_env_var("TEMP") {
     Some(t) => if t.length() > 0 { t } else { "/tmp" }

@@ -149,6 +149,43 @@ fn host_of(base : String) -> String {
 }
 
 ///|
+/// The usage of one reply in the shape the trace records; 0 when the reply carries none.
+fn usage_of(resp : Json) -> Json {
+  let usage = match jget(resp, "usage") {
+    Some(Json::Object(u)) => u
+    _ => Map([])
+  }
+  let inp = json_number_of_opt(usage.get("input_tokens"))
+  let out = json_number_of_opt(usage.get("output_tokens"))
+  obj([
+    ("input_tokens", jnum(inp.to_double())),
+    ("output_tokens", jnum(out.to_double())),
+    ("total_tokens", jnum((inp + out).to_double())),
+  ])
+}
+
+///|
+/// The HTTP status an error carries, or 0 when it is not an HTTP failure.
+fn status_of(err : Error) -> Int32 {
+  match err {
+    ModelError(status, _, _, _) => status
+    _ => 0
+  }
+}
+
+///|
+/// The extra of a frame for a call that gave up: the status it ended with, no tokens,
+/// how many retries it used and why the retries stopped.
+pub fn gave_up_extra(retries : Int32, status : Int32, reason : String) -> Json {
+  obj([
+    ("status", jnum(status.to_double())),
+    ("usage", usage_of(jnullv())),
+    ("retries", jnum(retries.to_double())),
+    ("reason", jstrv(reason)),
+  ])
+}
+
+///|
 /// One model call with all of its retries.
 pub async fn Agent::call_model(self : Agent) -> Json raise Error {
   let limit = self.retry_limit("stream_max_retries")
@@ -206,25 +243,37 @@ pub async fn Agent::call_model(self : Agent) -> Json raise Error {
     match step {
       OkValue(out) => {
         self.account(out)
+        // The reply is in: record what came back before the turn loop moves on.
+        self.outcome(true, obj([("status", jnum(200.0)), ("usage", usage_of(out))]))
         self.edited_pending.val  = false
         return out
       }
       RetryValue(wait, reason) => {
         if !self.backoff(wait, reason, retries, None, "stream") {
-          raise self.gave_up(0, "the model call kept failing", None)
+          let e = self.gave_up(0, "the model call kept failing", None)
+          self.outcome(false, gave_up_extra(retries, status_of(e), "backoff_budget"))
+          raise e
         }
         retries  = retries + 1
         if retries > limit {
-          raise self.gave_up(0, "the model call kept failing", None)
+          let e = self.gave_up(0, "the model call kept failing", None)
+          self.outcome(false, gave_up_extra(retries, status_of(e), "retries_exhausted"))
+          raise e
         }
         if reason == "sign-in refresh" {
           refreshed = true
         }
       }
-      GiveUpValue(e) => raise e
+      GiveUpValue(e) => {
+        // Giving up is an answer too: leave the status, no tokens and the reason behind.
+        self.outcome(false, gave_up_extra(retries, status_of(e), "gave_up"))
+        raise e
+      }
     }
   }
-  raise self.gave_up(0, "the model call kept failing", None)
+  let e = self.gave_up(0, "the model call kept failing", None)
+  self.outcome(false, gave_up_extra(retries, status_of(e), "loop_exit"))
+  raise e
 }
 fn str_of_opt(code : String?) -> String {
   match code {
