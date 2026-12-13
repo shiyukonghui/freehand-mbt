@@ -9,7 +9,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
 
+const require = createRequire(import.meta.url)
 const here = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(here, '..')
 
@@ -173,7 +175,7 @@ globalThis.__fmb_host = {
 
 // ---- artifact entry ----------------------------------------------------------
 const argv = process.argv.slice(2)
-const artifact = path.join(ROOT, '_build', 'js', 'debug', 'build', 'freehand-mbt', 'freehand-mbt.js')
+const artifact = path.join(ROOT, '_build', 'js', 'debug', 'build', 'freehand-mbt.js')
 const mod = require(artifact)
 if (typeof mod.main_entry === 'function') {
   process.exit(mod.main_entry(JSON.stringify(argv)))

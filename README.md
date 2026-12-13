@@ -31,7 +31,7 @@ is the whole port.
 
 ```sh
 moon build
-node host/freehand-mbt.mbt --session /tmp/sess --task "fix the bug"
+node host/freehand-mbt.mjs --session /tmp/sess --task "fix the bug"
 ```
 
 The session directory holds `prompt.md`, `config.json`, `transcript.json`,
