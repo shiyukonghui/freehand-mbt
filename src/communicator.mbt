@@ -11,6 +11,8 @@ pub struct Task {
 ///|
 /// Why a task was refused. Every reason is a refusal, never a retry hint.
 pub enum Reject {
+  UnsupportedVersion
+  UnsupportedKind
   BadJson
   MissingField
   BadTimestamp
@@ -23,6 +25,8 @@ pub enum Reject {
 ///|
 pub fn Reject::to_string(self : Reject) -> String {
   match self {
+    UnsupportedVersion => "v is not 1"
+    UnsupportedKind => "kind is not task"
     BadJson => "the task is not a JSON object"
     MissingField => "a required field is missing or has the wrong type"
     BadTimestamp => "ts is not an integer"
@@ -73,6 +77,26 @@ pub fn Gate::accept(self : Gate, raw : String, now_ms : Int64) -> Result[Task, R
   let j = match parse(raw.to_string_view()) {
     Some(Json::Object(fields)) => fields
     _ => return Err(BadJson)
+  }
+  // v/kind are outside the signature (§2.1): a present but wrong value is
+  // refused before any signature work; an absent header takes the default.
+  match field(j, "v") {
+    Some(Json::Number(d, ..)) => {
+      if d != 1.0 {
+        return Err(UnsupportedVersion)
+      }
+    }
+    Some(_) => return Err(UnsupportedVersion)
+    None => ()
+  }
+  match field(j, "kind") {
+    Some(Json::String(k)) => {
+      if k != "task" {
+        return Err(UnsupportedKind)
+      }
+    }
+    Some(_) => return Err(UnsupportedKind)
+    None => ()
   }
   let id = match field(j, "id") {
     Some(Json::String(s)) => s

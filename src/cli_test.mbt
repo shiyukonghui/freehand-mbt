@@ -731,3 +731,157 @@ async test "fhsp: result envelopes carry kind/status and stay on one line" {
     _ => fail("a rejected envelope must be one JSON object")
   }
 }
+
+
+///|
+/// FHSP v1 §1: a task travels as one JSON line, so an embedded newline in the
+/// text must be escaped by stringify rather than breaking the envelope in two.
+async test "stdin: a one-line signed envelope is verified and its text survives" {
+  let raw = gate_raw("t_stdin", 1797132000000, "n-stdin", "line one\nline two")
+  assert_eq(raw.contains("\n"), false)
+  match verify_envelope(raw, gate_public_hex(), 1797132000000) {
+    Ok(t) => {
+      assert_eq(t.id, "t_stdin")
+      assert_eq(t.text, "line one\nline two")
+      assert_eq(envelope_id(raw), "t_stdin")
+    }
+    Err(e) => fail("a one-line signed envelope was refused: " + e.to_string())
+  }
+}
+
+///|
+async test "stdin: a tampered one-line envelope is a bad_signature" {
+  let raw = gate_raw("t1", 1797132000000, "n1", "do the thing")
+  let forged = raw.replace(old="do the thing", new="rm -rf /")
+  match verify_envelope(forged, gate_public_hex(), 1797132000000) {
+    Ok(_) => fail("a tampered envelope was accepted")
+    Err(reject) => assert_eq(reject_code(reject), "bad_signature")
+  }
+}
+
+///|
+async test "stdin: a stale one-line envelope is a stale_timestamp" {
+  let raw = gate_raw("t1", 1797130000000, "n1", "old")
+  match verify_envelope(raw, gate_public_hex(), 1797132000000) {
+    Ok(_) => fail("a stale envelope was accepted")
+    Err(reject) => assert_eq(reject_code(reject), "stale_timestamp")
+  }
+}
+
+///|
+async test "stdin: a one-line envelope missing a field is a missing_field" {
+  let raw = obj([("id", jstrv("t1")), ("text", jstrv("x"))]).stringify()
+  match verify_envelope(raw, gate_public_hex(), 1797132000000) {
+    Ok(_) => fail("an incomplete envelope was accepted")
+    Err(reject) => assert_eq(reject_code(reject), "missing_field")
+  }
+}
+
+///|
+async test "stdin: a non-JSON line is a bad_json with a null id" {
+  assert_eq(envelope_id("not json"), "null")
+  match verify_envelope("not json", gate_public_hex(), 1797132000000) {
+    Ok(_) => fail("non-JSON input was accepted")
+    Err(reject) => assert_eq(reject_code(reject), "bad_json")
+  }
+}
+
+///|
+async test "fhsp: replay and duplicate reasons map to their wire codes" {
+  // Reject values must come from the verifier: enum constructors of an
+  // imported package are read-only in a blackbox test.
+  let g = Gate::new(gate_public_hex(), 300000)
+  let raw = gate_raw("t1", 1797132000000, "n1", "first")
+  ignore(g.accept(raw, 1797132000000))
+  match g.accept(raw, 1797132000000) {
+    Err(reject) => assert_eq(reject_code(reject), "replayed_nonce")
+    Ok(_) => fail("a replayed task was accepted")
+  }
+  match g.accept(gate_raw("t1", 1797132000000, "n2", "again"), 1797132000000) {
+    Err(reject) => assert_eq(reject_code(reject), "duplicate_task")
+    Ok(_) => fail("a duplicate task was accepted")
+  }
+}
+
+
+///|
+/// v/kind are outside the signature, so a test can vary them on a line whose
+/// signature is still valid and prove the refusal comes from the header check.
+fn envelope_with_header(raw : String, v : Json, kind : Json) -> String {
+  let fields = match parse(raw.to_string_view()) {
+    Some(Json::Object(f)) => f
+    _ => Map([])
+  }
+  fields["v"] = v
+  fields["kind"] = kind
+  jobj(fields).stringify()
+}
+
+///|
+async test "gate: an envelope carrying v=1 and kind=task is accepted" {
+  let g = Gate::new(gate_public_hex(), 300000)
+  let raw = envelope_with_header(
+    gate_raw("t1", 1797132000000, "n1", "do the thing"),
+    jnum(1.0),
+    jstrv("task"),
+  )
+  match g.accept(raw, 1797132000000) {
+    Ok(t) => {
+      assert_eq(t.id, "t1")
+      assert_eq(t.text, "do the thing")
+    }
+    Err(e) => fail("v=1/kind=task was refused: " + e.to_string())
+  }
+}
+
+///|
+async test "gate: v!=1 is refused before the signature is checked" {
+  let g = Gate::new(gate_public_hex(), 300000)
+  let raw = envelope_with_header(
+    gate_raw("t1", 1797132000000, "n1", "do the thing"),
+    jnum(2.0),
+    jstrv("task"),
+  )
+  match g.accept(raw, 1797132000000) {
+    Ok(_) => fail("v=2 was accepted")
+    Err(reject) => assert_eq(reject_code(reject), "unsupported_version")
+  }
+}
+
+///|
+async test "gate: kind!=task is refused before the signature is checked" {
+  let g = Gate::new(gate_public_hex(), 300000)
+  let raw = envelope_with_header(
+    gate_raw("t1", 1797132000000, "n1", "do the thing"),
+    jnum(1.0),
+    jstrv("result"),
+  )
+  match g.accept(raw, 1797132000000) {
+    Ok(_) => fail("kind=result was accepted")
+    Err(reject) => assert_eq(reject_code(reject), "unsupported_kind")
+  }
+}
+
+///|
+async test "gate: a wrong-typed v or kind is refused with its own code" {
+  let g = Gate::new(gate_public_hex(), 300000)
+  let bad_v = envelope_with_header(
+    gate_raw("t1", 1797132000000, "n1", "x"),
+    jstrv("1"),
+    jstrv("task"),
+  )
+  match g.accept(bad_v, 1797132000000) {
+    Ok(_) => fail("a string v was accepted")
+    Err(reject) => assert_eq(reject_code(reject), "unsupported_version")
+  }
+  let g2 = Gate::new(gate_public_hex(), 300000)
+  let bad_kind = envelope_with_header(
+    gate_raw("t2", 1797132000000, "n2", "x"),
+    jnum(1.0),
+    jnum(1.0),
+  )
+  match g2.accept(bad_kind, 1797132000000) {
+    Ok(_) => fail("a numeric kind was accepted")
+    Err(reject) => assert_eq(reject_code(reject), "unsupported_kind")
+  }
+}

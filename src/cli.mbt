@@ -6,13 +6,53 @@ async fn main {
   let session = flag_value(argv, "session", ".")
   mkdirp(session)
   let agent = Agent::new(session)
-  match flag_value_opt(argv, "task") {
-    Some(task) => write_text(session + "/task.md", task)
+  // FHSP v1 §1/§3: the scheduler sends the signed task as one stdin line and
+  // never through argv. --task stays as a fallback for unwrapped local runs.
+  let mut task_text : String? = None
+  let mut task_identity : String? = None
+  match read_stdin_line() {
+    Some(raw) => {
+      // The id is unauthenticated while verification fails, so echo only the
+      // envelope's own id -- never its text, which could carry a credential.
+      let raw_id = envelope_id(raw)
+      match flag_value_opt(argv, "gateway-key") {
+        None => {
+          write_stdout(rejected_line(raw_id, "bad_signature", "no pinned gateway key (--gateway-key)") + "\n")
+          exit(2)
+        }
+        Some(key) => {
+          if key.length() != 64 {
+            write_stdout(rejected_line(raw_id, "bad_signature", "gateway key must be 32-byte hex") + "\n")
+            exit(2)
+          }
+          match verify_envelope(raw, key, now_ms().to_int64()) {
+            Ok(task) => {
+              task_text = Some(task.text)
+              task_identity = Some(task.id)
+            }
+            Err(reject) => {
+              write_stdout(rejected_line(raw_id, reject_code(reject), reject.to_string()) + "\n")
+              exit(2)
+            }
+          }
+        }
+      }
+    }
     None => ()
+  }
+  match task_text {
+    Some(text) => write_text(session + "/task.md", text)
+    None => match flag_value_opt(argv, "task") {
+      Some(task) => write_text(session + "/task.md", task)
+      None => ()
+    }
   }
   // run() raises on a failed turn and returns 0 (done) or 1 (error). FHSP v1
   // §2/§6 require the process to finish with exactly one stdout record.
-  let id = task_id(argv, session)
+  let id = match task_identity {
+    Some(tid) => tid
+    None => task_id(argv, session)
+  }
   let started = now_ms()
   let code = agent.run() catch { _ => -1 }
   if code < 0 {
@@ -25,6 +65,45 @@ async fn main {
   let rc : Int32 = if code == 0 { 0 } else { 3 }
   write_stdout(result_line(agent.meta_of(), id, status, started) + "\n")
   exit(rc)
+}
+
+///|
+/// FHSP v1 §2.2 fixes the freshness window at ±120 s. The scheduler signs with
+/// the same clock, so no per-run tuning belongs here.
+pub fn verify_envelope(raw : String, gateway_key_hex : String, now : Int64) -> Result[Task, Reject] {
+  let window_ms : Int64 = 120000
+  let gate = Gate::new(gateway_key_hex, window_ms)
+  gate.accept(raw, now)
+}
+
+///|
+/// The id is unauthenticated while verification fails (§9). Echo only the
+/// envelope's own id, never its raw text, which could carry a credential.
+pub fn envelope_id(raw : String) -> String {
+  match parse(raw.to_string_view()) {
+    Some(Json::Object(fields)) => match fields.get("id") {
+      Some(Json::String(s)) => s
+      _ => "null"
+    }
+    _ => "null"
+  }
+}
+
+///|
+/// Reject::to_string is human prose; the terminal line needs the stable wire
+/// codes of §9. Keep the mapping next to the input side, not in the verifier.
+pub fn reject_code(reject : Reject) -> String {
+  match reject {
+    UnsupportedVersion => "unsupported_version"
+    UnsupportedKind => "unsupported_kind"
+    BadJson => "bad_json"
+    MissingField => "missing_field"
+    BadTimestamp => "bad_timestamp"
+    StaleTimestamp => "stale_timestamp"
+    ReplayedNonce => "replayed_nonce"
+    DuplicateTask => "duplicate_task"
+    BadSignature => "bad_signature"
+  }
 }
 
 ///|
