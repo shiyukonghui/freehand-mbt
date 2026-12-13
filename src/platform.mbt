@@ -217,16 +217,19 @@ pub async fn http_post(
     let conn = @http.post_stream(url, headers=headers) catch {
       e => return http_error(e.to_string())
     }
+    // end_request() is what reads the response header, so the status is only known after it.
+    let header = conn.end_request()
     let text = conn.text.read_all() catch {
       _ => ""
     }
     conn.close()
+    let status = header.code
     return obj([
-      ("status", jnum(200.0)),
-      ("ok", jboolv(true)),
+      ("status", jnum(status.to_double())),
+      ("ok", jboolv(status < 400)),
       ("body", jstrv(text)),
       ("events", jarr(collect_events(text))),
-      ("headers", jobj(Map([]))),
+      ("headers", headers_json_of(header)),
       ("error", jnullv()),
     ])
   }
