@@ -125,12 +125,19 @@ pub fn text_of(content : Json?) -> String {
         let mut out = ""
         for item in items {
           match item {
-            Json::Object(fields) => match fields.get("text") {
-              Some(t) => match t {
-                Json::String(s) => out = out + s
-                _ => ()
+            Json::Object(fields) => {
+              // Responses names its text blocks output_text, Anthropic text.
+              let is_text = match fields.get("type") {
+                Some(Json::String(t)) =>
+                  t == "text" || t == "input_text" || t == "output_text"
+                _ => true
               }
-              None => ()
+              if is_text {
+                match fields.get("text") {
+                  Some(Json::String(s)) => out = out + s
+                  _ => ()
+                }
+              }
             }
             _ => ()
           }

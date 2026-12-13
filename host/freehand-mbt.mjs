@@ -174,10 +174,21 @@ globalThis.__fmb_host = {
 }
 
 // ---- artifact entry ----------------------------------------------------------
+// cli.mbt reads an object, not an argv array: {session, task, ...flags}.
 const argv = process.argv.slice(2)
+const opts = {}
+for (let i = 0; i < argv.length; i += 1) {
+  const a = argv[i]
+  if (a.startsWith('--') && i + 1 < argv.length) {
+    opts[a.slice(2)] = argv[i + 1]
+    i += 1
+  } else {
+    opts._ = a
+  }
+}
 const artifact = path.join(ROOT, '_build', 'js', 'debug', 'build', 'freehand-mbt.js')
 const mod = require(artifact)
 if (typeof mod.main_entry === 'function') {
-  process.exit(mod.main_entry(JSON.stringify(argv)))
+  process.exit(mod.main_entry(JSON.stringify(opts)))
 }
 process.exit(1)
