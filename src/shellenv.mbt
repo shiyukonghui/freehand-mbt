@@ -2,8 +2,8 @@
 /// The environment bash commands get (shell_environment_policy). The Python original is
 /// src/freehand/runtime/shellenv.py: filter_env() plus fnmatch.fnmatchcase().
 let core_env : Array[String] = [
-  "HOME", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "PATH", "SHELL", "TERM", "TMPDIR", "USER", "TZ"
-  "FREEHAND_HOME", "FREEHAND_SESSION"
+  "HOME", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "PATH", "SHELL", "TERM", "TMPDIR", "USER", "TZ",
+  "FREEHAND_HOME", "FREEHAND_SESSION",
 ]
 
 ///|
@@ -23,6 +23,7 @@ pub fn fnmatch_case(name : String, pattern : String) -> Bool {
 fn glob_match(name : String, pattern : String, ni : Int32, pi : Int32) -> Bool? {
   let mut ni = ni
   let mut pi = pi
+  // Every exit is an explicit return; nobreak only satisfies the tail-position value the loop would otherwise owe.
   while true {
     if pi == pattern.length() {
       return Some(ni == name.length())
@@ -42,8 +43,8 @@ fn glob_match(name : String, pattern : String, ni : Int32, pi : Int32) -> Bool? 
       return None
     }
     if pc == 63 {
-      ni  = ni + 1
-      pi  = pi + 1
+      ni = ni + 1
+      pi = pi + 1
       continue
     }
     if pc == 91 {
@@ -57,7 +58,7 @@ fn glob_match(name : String, pattern : String, ni : Int32, pi : Int32) -> Bool? 
       let mut closed = false
       while j < pattern.length() {
         if pattern.at(j) == 93 {
-          closed  = true
+          closed = true
           break
         }
         if j + 2 < pattern.length() && pattern.at(j + 1) == 45 {
@@ -67,7 +68,7 @@ fn glob_match(name : String, pattern : String, ni : Int32, pi : Int32) -> Bool? 
           if lo <= c && c <= hi {
             matched = true
           }
-          j  = j + 3
+          j = j + 3
           continue
         }
         if pattern.at(j) == name.at(ni) {
@@ -84,15 +85,17 @@ fn glob_match(name : String, pattern : String, ni : Int32, pi : Int32) -> Bool? 
       if !matched {
         return None
       }
-      ni  = ni + 1
-      pi  = j + 1
+      ni = ni + 1
+      pi = j + 1
       continue
     }
     if pc != name.at(ni) {
       return None
     }
-    ni  = ni + 1
+    ni = ni + 1
     pi = pi + 1
+  } nobreak {
+    None
   }
 }
 
@@ -108,22 +111,26 @@ pub fn filter_env(env_json : String, policy_json : String?) -> String {
     }
     None => copy_all(env, out)
   }
-  Json::object(out).stringify(),
+  Json::object(out).stringify()
 }
+
+///|
 fn copy_all(env : Map[String, Json], out : Map[String, Json]) -> Unit {
   for key in env.keys() {
     out[key] = env[key]
   }
 }
+
+///|
 fn apply_policy(env : Map[String, Json], policy : Json, out : Map[String, Json]) -> Unit {
-  let inherit = match jget(policy, "inherit") {
+  let mode = match jget(policy, "inherit") {
     Some(v) => match v {
-      Json::String(s)  => s.to_lower()
+      Json::String(s) => s.to_lower()
       _ => ""
     }
     None => "all"
   }
-  match inherit {
+  match mode {
     "none" => ()
     "core" => {
       for key in env.keys() {
@@ -136,7 +143,7 @@ fn apply_policy(env : Map[String, Json], policy : Json, out : Map[String, Json])
   }
   let ignore_defaults = match jget(policy, "ignore_default_excludes") {
     Some(v) => match v {
-      Json::False  => false
+      Json::False => false
       _ => true
     }
     None => true
@@ -151,7 +158,7 @@ fn apply_policy(env : Map[String, Json], policy : Json, out : Map[String, Json])
     Some(v) => match v {
       Json::Array(items) => for item in items {
         match item {
-          Json::String(s)  => excludes.push(s)
+          Json::String(s) => excludes.push(s)
           _ => ()
         }
       }
@@ -160,7 +167,8 @@ fn apply_policy(env : Map[String, Json], policy : Json, out : Map[String, Json])
     None => ()
   }
   if excludes.length() > 0 {
-    let upper : Map[String, Json] = Map([])
+    // The Python original rebuilds the dict, so excluded names must leave *out*, not be copied to a side map.
+    let kept : Map[String, Json] = Map([])
     for key in out.keys() {
       let mut keep = true
       for p in excludes {
@@ -169,11 +177,12 @@ fn apply_policy(env : Map[String, Json], policy : Json, out : Map[String, Json])
         }
       }
       if keep {
-        upper[key] = out[key]
+        kept[key] = out[key]
       }
     }
-    for key in upper.keys() {
-      out[key] = upper[key]
+    out.clear()
+    for key in kept.keys() {
+      out[key] = kept[key]
     }
   }
   let only : Array[String] = []
@@ -181,7 +190,7 @@ fn apply_policy(env : Map[String, Json], policy : Json, out : Map[String, Json])
     Some(v) => match v {
       Json::Array(items) => for item in items {
         match item {
-          Json::String(s)  => only.push(s.to_upper())
+          Json::String(s) => only.push(s.to_upper())
           _ => ()
         }
       }
@@ -190,20 +199,21 @@ fn apply_policy(env : Map[String, Json], policy : Json, out : Map[String, Json])
     None => ()
   }
   if only.length() > 0 {
-    let upper : Map[String, Json] = Map([])
+    let kept : Map[String, Json] = Map([])
     for key in out.keys() {
-      let keep = false
+      let mut keep = false
       for p in only {
         if fnmatch_case(key.to_upper(), p) {
           keep = true
         }
       }
       if keep {
-        upper[key] = out[key]
+        kept[key] = out[key]
       }
     }
-    for key in upper.keys() {
-      out[key] = upper[key]
+    out.clear()
+    for key in kept.keys() {
+      out[key] = kept[key]
     }
   }
   match jget(policy, "set") {
@@ -211,7 +221,7 @@ fn apply_policy(env : Map[String, Json], policy : Json, out : Map[String, Json])
       Json::Object(fields) => {
         for key in fields.keys() {
           match fields[key] {
-            Json::Null  => ()
+            Json::Null => ()
             other => out[key] = other
           }
         }
@@ -221,6 +231,8 @@ fn apply_policy(env : Map[String, Json], policy : Json, out : Map[String, Json])
     None => ()
   }
 }
+
+///|
 fn contains_elem(list : Array[String], key : String) -> Bool {
   for word in list {
     if word == key {
@@ -229,10 +241,12 @@ fn contains_elem(list : Array[String], key : String) -> Bool {
   }
   false
 }
+
+///|
 fn parse_env_map(text : String) -> Map[String, Json] {
   match parse(text.to_string_view()) {
     Some(j) => match j {
-      Json::Object(fields)  => fields
+      Json::Object(fields) => fields
       _ => Map([])
     }
     None => Map([])

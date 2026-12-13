@@ -3,7 +3,7 @@
 /// Python original: providers.Chat (plus _chat_target/_chat_sends_reasoning/_chat_effort/_mistral_id/
 /// _merge_stream_list/_chat_mark_anthropic_cache).
 let interleaved_hosts : Array[String] = [
-  "deepseek.com", "moonshot.ai", "moonshot.cn", "kimi.ai", "kimi.com", "bigmodel.cn", "z.ai"
+  "deepseek.com", "moonshot.ai", "moonshot.cn", "kimi.ai", "kimi.com", "bigmodel.cn", "z.ai",
   "minimax.io", "minimax.cn", "minimaxi.com", "aliyuncs.com", "qwencloud.com"
 ]
 
@@ -12,18 +12,25 @@ let mistral_models : Array[String] = ["mistral", "codestral", "devstral", "minis
 
 ///|
 pub fn chat_target(api_base : Json?, model : Json?) -> (String, String, String) {
-  let base = str_of_json(jgetv(api_base, ""))
+  let base = match api_base {
+    Some(v) => str_of_json(v)
+    None => ""
+  }
   let host = str_find_host(base)
-  let raw = str_of_json(model).to_lower()
-  let slug = last_segment(raw).split_once("@").0
+  let raw = (match model {
+    Some(v) => str_of_json(v)
+    None => ""
+  }).to_lower()
+  let (slug_v, _) = split_once(last_segment(raw), "@")
+  let slug = slug_v
   (host, raw, slug)
 }
 fn str_find_host(base : String) -> String {
   // strip scheme:// then take up to the first '/'
   let mut s = base
-  match split_once(s, "://") {
-    (scheme, rest) => s = rest
-    _ => ()
+  let (_, rest) = split_once(s, "://")
+  if rest.length() > 0 {
+    s = rest
   }
   let idx = str_find(s, "/")
   if idx < 0 {
@@ -45,13 +52,14 @@ fn last_segment(s : String) -> String {
 /// (send_reasoning, fill_empty_on_tool_calls) for this host and model.
 pub fn chat_sends_reasoning(setting : Json?, host : String, slug : String, items : Array[Json]) -> (Bool, Bool) {
   let interleaved = host_ends(host, interleaved_hosts) || slug_matches(slug, [
-    "deepseek-reasoner", "deepseek-r", "deepseek-v3.2", "deepseek-v4", "deepseek-v5", "deepseek-v6"
+    "deepseek-reasoner", "deepseek-r", "deepseek-v3.2", "deepseek-v4", "deepseek-v5", "deepseek-v6",
     "deepseek-v7", "deepseek-v8", "deepseek-v9"
   ]) || any_item_has(items, "reasoning_details")
-  let fill_empty = host_ends(host, ["deepseek.com", "moonshot.ai", "moonshot.cn", "kimi.ai", "kimi.com", "bigmodel.cn", "z.ai"])
-    || slug_matches(slug, ["deepseek-reasoner", "deepseek-r", "deepseek-r0", "deepseek-r1", "deepseek-r2"
-      "deepseek-r3", "deepseek-r4", "deepseek-r5", "deepseek-r6", "deepseek-r7", "deepseek-r8", "deepseek-r9"
-      "deepseek-v4", "deepseek-v5", "deepseek-v6", "deepseek-v7", "deepseek-v8", "deepseek-v9"
+  let fill_empty = host_ends(host, ["deepseek.com", "moonshot.ai", "moonshot.cn", "kimi.ai",
+    "kimi.com", "bigmodel.cn", "z.ai"]) ||
+slug_matches(slug, ["deepseek-reasoner", "deepseek-r", "deepseek-r0", "deepseek-r1", "deepseek-r2",
+      "deepseek-r3", "deepseek-r4", "deepseek-r5", "deepseek-r6", "deepseek-r7", "deepseek-r8", "deepseek-r9",
+      "deepseek-v4", "deepseek-v5", "deepseek-v6", "deepseek-v7", "deepseek-v8", "deepseek-v9",
       "kimi-k2", "kimi-k3", "kimi-k4", "kimi-k5", "kimi-k6", "kimi-k7", "kimi-k8", "kimi-k9", "glm-"])
   match setting {
     Some(Json::True) => (true, fill_empty)
@@ -84,7 +92,8 @@ fn any_item_has(items : Array[Json], key : String) -> Bool {
     match it {
       Json::Object(fields) => match fields.get(key) {
         Some(Json::Array(items)) => if items.length() > 0 { return true }
-        Some(other) => if other is not None { return true }
+        Some(Json::Null) => ()
+        Some(_) => return true
         None => ()
       }
       _ => ()
@@ -97,149 +106,126 @@ fn any_item_has(items : Array[Json], key : String) -> Bool {
 /// The provider's own effort field names, without changing effort levels.
 pub fn chat_effort(effort : Json?, host : String, slug : String) -> Json {
   match effort {
-    Some(Json::String(e)) => {
-      if e.length() == 0 {
-        obj([])
-      } else {
-        let off = e == "none" || e == "off"
-        if contains_ci(host, "openrouter.ai") {
-          obj([("reasoning", obj([("effort", if off { jstrv("none") } else { jstrv(e) }]))])
-        } else if host_ends(host, ".mistral.ai") && str_starts_with(slug, "deepseek-v4") {
-          obj([("reasoning_effort", if off { jstrv("none") } else { jstrv(e) })])
-        } else if host_ends(host, "deepseek.com") || str_starts_with(slug, "deepseek-reasoner")
-            || str_starts_with(slug, "deepseek-v3.2") || str_starts_with(slug, "deepseek-v4") {
-          if off {
-            obj([("thinking", obj([("type", jstrv("disabled"))]))])
-          } else {
-            let mut out = obj([("thinking", obj([("type", jstrv("enabled"))]))])
-            if str_starts_with(slug, "deepseek-v4") || str_starts_with(slug, "deepseek-flash") {
-              let t : Map[String, Json] = Map([])
-              for k in match out {
-                Json::Object(fields)  => fields.keys()
-                _ => []
-              } {
-                t[k] = match out {
-                  Json::Object(fields)  => fields[k]
-                  _ => jnullv()
-                }
-              }
-              t["reasoning_effort"] = jstrv(e)
-              out = jobj(t)
-            }
-            out
-          }
-        } else if host_ends(host, ["moonshot.ai", "moonshot.cn", "kimi.ai", "kimi.com"])
-            || str_starts_with(slug, "kimi-k2") || str_starts_with(slug, "kimi-k3") {
-          match slug {
-            _ if str_starts_with(slug, "kimi-k3") => if off { obj([]) } else { obj([("reasoning_effort", jstrv(e))]) }
-            _ if str_starts_with(slug, "kimi-k2.7") => obj([("thinking", obj([("type", jstrv("enabled"))]))])
-            _ if str_starts_with(slug, "kimi-k2.5") || str_starts_with(slug, "kimi-k2.6") => obj([("thinking", obj([("type", if off { jstrv("disabled") } else { jstrv("enabled") }]))])
-            _ => obj([])
-          }
-        } else if host_ends(host, ["bigmodel.cn", "z.ai"]) || str_starts_with(slug, "glm-4.5")
-            || str_starts_with(slug, "glm-4.6") || str_starts_with(slug, "glm-4.7") || str_starts_with(slug, "glm-5") {
-          if slug_matches_glm5x(slug) {
-            if off {
-              obj([("thinking", obj([("type", jstrv("enabled"))]))])
-            } else {
-              let mut out = obj([("thinking", obj([("type", jstrv("enabled"))]))])
-              let t : Map[String, Json] = Map([])
-              for k in match out {
-                Json::Object(fields)  => fields.keys()
-                _ => []
-              } {
-                t[k] = match out {
-                  Json::Object(fields)  => fields[k]
-                  _ => jnullv()
-                }
-              }
-              t["reasoning_effort"] = jstrv(e)
-              out = jobj(t)
-            }
-          } else if str_starts_with(slug, "glm-5.2") && !off {
-            let mut out = obj([("thinking", obj([("type", jstrv("enabled"))]))])
-            let t : Map[String, Json] = Map([])
-            for k in match out {
-              Json::Object(fields)  => fields.keys()
-              _ => []
-            } {
-              t[k] = match out {
-                Json::Object(fields)  => fields[k]
-                _ => jnullv()
-              }
-            }
-            t["reasoning_effort"] = jstrv(e)
-            out = jobj(t)
-          } else {
-            obj([("thinking", obj([("type", if off { jstrv("disabled") } else { jstrv("enabled") }]))])
-          }
-        } else if slug == "minimax-m4" && (host == "api.minimax.io" || host == "api.minimax.cn" || host == "api.minimaxi.com") {
-          if e == "low" || e == "medium" || e == "high" || e == "xhigh" || e == "max" {
-            obj([("reasoning_effort", jstrv(e))])
-          } else {
-            obj([])
-          }
-        } else if host_ends(host, ["minimax.io", "minimax.cn", "minimaxi.com"]) || str_starts_with(slug, "minimax-m2")
-            || str_starts_with(slug, "minimax-m3") {
-          match slug {
-            _ if str_starts_with(slug, "minimax-m3.1") => if off { obj([]) } else { obj([("reasoning_effort", jstrv(e))]) }
-            _ if str_starts_with(slug, "minimax-m3") => obj([("thinking", obj([("type", if off { jstrv("disabled") } else { jstrv("adaptive") }]))])
-            _ => obj([])
-          }
-        } else if host_ends(host, ["aliyuncs.com", "qwencloud.com"]) {
-          if off {
-            obj([("enable_thinking", jboolv(false))])
-          } else {
-            let mut out = obj([("enable_thinking", jboolv(true))])
-            if str_starts_with(slug, "qwen3.8") || str_starts_with(slug, "qwen4") {
-              let t : Map[String, Json] = Map([])
-              for k in match out {
-                Json::Object(fields)  => fields.keys()
-                _ => []
-              } {
-                t[k] = match out {
-                  Json::Object(fields)  => fields[k]
-                  _ => jnullv()
-                }
-              }
-              t["reasoning_effort"] = jstrv(e)
-              out = jobj(t)
-            }
-            out
-          }
-        } else if host_ends(host, "mistral.ai") || str_starts_with(slug, "mistral-large-4")
-            || str_starts_with(slug, "mistral-medium-26") || str_starts_with(slug, "mistral-medium-3") {
-          match slug {
-            _ if str_starts_with(slug, "mistral-large-4") => if off { obj([]) } else { obj([("reasoning_effort", jstrv(e))]) }
-            _ if str_starts_with(slug, "mistral-medium-26") || str_starts_with(slug, "mistral-medium-3") => obj([("reasoning_effort", if off { jstrv("none") } else { jstrv(e) })])
-            _ => obj([])
-          }
-        } else if host_ends(host, "groq.com") && (str_starts_with(slug, "gpt-oss") || str_starts_with(slug, "qwen3")) {
-          if off {
-            if str_starts_with(slug, "qwen3") {
-              obj([("reasoning_effort", jstrv("none"))])
-            } else {
-              obj([])
-            }
-          } else {
-            obj([("reasoning_effort", jstrv(e))])
-          }
-        } else if contains_ci(host, "generativelanguage.googleapis.com") || str_starts_with(slug, "gemini-2.5")
-            || str_starts_with(slug, "gemini-3") || str_starts_with(slug, "gemini-4") || str_starts_with(slug, "o1")
-            || str_starts_with(slug, "o3") || str_starts_with(slug, "o4") || str_starts_with(slug, "gpt-5")
-            || str_starts_with(slug, "gpt-6") || str_starts_with(slug, "grok-3-mini") || str_starts_with(slug, "grok-4")
-            || str_starts_with(slug, "qwen3") || str_starts_with(slug, "qwen4") {
-          if off && contains_ci(host, "generativelanguage.googleapis.com") {
-            obj([])
-          } else {
-            obj([("reasoning_effort", jstrv(e))])
-          }
-        } else {
-          obj([])
-        }
-      }
-    }
+    Some(Json::String(e)) => chat_effort_value(e, host, slug)
     _ => obj([])
+  }
+}
+
+///|
+/// Append one field to an ordered list of JSON object fields.
+fn obj_plus(pairs : Array[(String, Json)], key : String, value : Json) -> Json {
+  let all : Array[(String, Json)] = []
+  for p in pairs {
+    all.push(p)
+  }
+  all.push((key, value))
+  obj(all)
+}
+
+///|
+/// The effort object for one concrete level; an empty level keeps the provider default.
+fn chat_effort_value(e : String, host : String, slug : String) -> Json {
+  if e.length() == 0 {
+    return obj([])
+  }
+  let off = e == "none" || e == "off"
+  let level = if off { jstrv("none") } else { jstrv(e) }
+  let think_type = if off { jstrv("disabled") } else { jstrv("enabled") }
+  let thinking = obj([("thinking", obj([("type", think_type)]))])
+  let thinking_on = obj([("thinking", obj([("type", jstrv("enabled"))]))])
+  if contains_ci(host, "openrouter.ai") {
+    obj([("reasoning", obj([("effort", level)]))])
+  } else if host_ends(host, [".mistral.ai"]) && str_starts_with(slug, "deepseek-v4") {
+    obj([("reasoning_effort", level)])
+  } else if host_ends(host, ["deepseek.com"]) || str_starts_with(slug, "deepseek-reasoner") ||
+      str_starts_with(slug, "deepseek-v3.2") || str_starts_with(slug, "deepseek-v4") {
+    if off {
+      thinking
+    } else if str_starts_with(slug, "deepseek-v4") || str_starts_with(slug, "deepseek-flash") {
+      obj_plus([("thinking", obj([("type", jstrv("enabled"))]))], "reasoning_effort", jstrv(e))
+    } else {
+      thinking_on
+    }
+  } else if host_ends(host, ["moonshot.ai", "moonshot.cn", "kimi.ai", "kimi.com"]) ||
+      str_starts_with(slug, "kimi-k2") || str_starts_with(slug, "kimi-k3") {
+    if str_starts_with(slug, "kimi-k3") {
+      if off { obj([]) } else { obj([("reasoning_effort", jstrv(e))]) }
+    } else if str_starts_with(slug, "kimi-k2.7") {
+      thinking_on
+    } else if str_starts_with(slug, "kimi-k2.5") || str_starts_with(slug, "kimi-k2.6") {
+      thinking
+    } else {
+      obj([])
+    }
+  } else if host_ends(host, ["bigmodel.cn", "z.ai"]) || str_starts_with(slug, "glm-4.5") ||
+      str_starts_with(slug, "glm-4.6") || str_starts_with(slug, "glm-4.7") || str_starts_with(slug, "glm-5") {
+    if slug_matches_glm5x(slug) {
+      if off {
+        thinking_on
+      } else {
+        obj_plus([("thinking", obj([("type", jstrv("enabled"))]))], "reasoning_effort", jstrv(e))
+      }
+    } else if str_starts_with(slug, "glm-5.2") && !off {
+      obj_plus([("thinking", obj([("type", jstrv("enabled"))]))], "reasoning_effort", jstrv(e))
+    } else {
+      thinking
+    }
+  } else if slug == "minimax-m4" &&
+      (host == "api.minimax.io" || host == "api.minimax.cn" || host == "api.minimaxi.com") {
+    if e == "low" || e == "medium" || e == "high" || e == "xhigh" || e == "max" {
+      obj([("reasoning_effort", jstrv(e))])
+    } else {
+      obj([])
+    }
+  } else if host_ends(host, ["minimax.io", "minimax.cn", "minimaxi.com"]) ||
+      str_starts_with(slug, "minimax-m2") || str_starts_with(slug, "minimax-m3") {
+    if str_starts_with(slug, "minimax-m3.1") {
+      if off { obj([]) } else { obj([("reasoning_effort", jstrv(e))]) }
+    } else if str_starts_with(slug, "minimax-m3") {
+      obj([("thinking", obj([("type", if off { jstrv("disabled") } else { jstrv("adaptive") })]))])
+    } else {
+      obj([])
+    }
+  } else if host_ends(host, ["aliyuncs.com", "qwencloud.com"]) {
+    if off {
+      obj([("enable_thinking", jboolv(false))])
+    } else if str_starts_with(slug, "qwen3.8") || str_starts_with(slug, "qwen4") {
+      obj_plus([("enable_thinking", jboolv(true))], "reasoning_effort", jstrv(e))
+    } else {
+      obj([("enable_thinking", jboolv(true))])
+    }
+  } else if host_ends(host, ["mistral.ai"]) || str_starts_with(slug, "mistral-large-4") ||
+      str_starts_with(slug, "mistral-medium-26") || str_starts_with(slug, "mistral-medium-3") {
+    if str_starts_with(slug, "mistral-large-4") {
+      if off { obj([]) } else { obj([("reasoning_effort", jstrv(e))]) }
+    } else if str_starts_with(slug, "mistral-medium-26") || str_starts_with(slug, "mistral-medium-3") {
+      obj([("reasoning_effort", level)])
+    } else {
+      obj([])
+    }
+  } else if host_ends(host, ["groq.com"]) &&
+      (str_starts_with(slug, "gpt-oss") || str_starts_with(slug, "qwen3")) {
+    if off {
+      if str_starts_with(slug, "qwen3") {
+        obj([("reasoning_effort", jstrv("none"))])
+      } else {
+        obj([])
+      }
+    } else {
+      obj([("reasoning_effort", jstrv(e))])
+    }
+  } else if contains_ci(host, "generativelanguage.googleapis.com") || str_starts_with(slug, "gemini-2.5") ||
+      str_starts_with(slug, "gemini-3") || str_starts_with(slug, "gemini-4") || str_starts_with(slug, "o1") ||
+      str_starts_with(slug, "o3") || str_starts_with(slug, "o4") || str_starts_with(slug, "gpt-5") ||
+      str_starts_with(slug, "gpt-6") || str_starts_with(slug, "grok-3-mini") || str_starts_with(slug, "grok-4") ||
+      str_starts_with(slug, "qwen3") || str_starts_with(slug, "qwen4") {
+    if off && contains_ci(host, "generativelanguage.googleapis.com") {
+      obj([])
+    } else {
+      obj([("reasoning_effort", jstrv(e))])
+    }
+  } else {
+    obj([])
   }
 }
 fn slug_matches_glm5x(slug : String) -> Bool {
@@ -274,14 +260,14 @@ pub fn mistral_id(raw : String, mapping : Map[String, String]) -> (String, Map[S
       if cand.length() == 0 {
         cand = "call00001"
       }
-      let mut used : Array[String] = []
+      let used : Array[String] = []
       for v in mapping_values(mapping) {
         used.push(v)
       }
       while contains_str(used, cand) {
         cand = sha256_hex(@utf8.encode(cand + "x")).unsafe_substring(start=0, end=9)
       }
-      let mut m2 : Map[String, String] = Map([])
+      let m2 : Map[String, String] = Map([])
       for k in mapping.keys() {
         m2[k] = match mapping.get(k) {
           Some(v) => v
@@ -298,7 +284,7 @@ fn keep_alnum(s : String) -> String {
   for ch in s {
     let code = ch.to_int()
     if (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) {
-      out = out + s.at_index_of(ch, out.length())
+      out = out + ch.to_string()
     }
   }
   out
@@ -379,7 +365,6 @@ pub fn chat_tool_result(call_id : String, output : String) -> Json {
 ///|
 pub fn chat_pair_calls(items : Array[Json], text : String) -> (Array[Json], Int32) {
   let missing = chat_open_calls(items)
-  let mut new_items : Array[Json] = []
   let mut added = 0
   let mut i = 0
   // rebuild with insertions
@@ -431,10 +416,7 @@ pub fn chat_digest(resp : Json, keep_reasoning : Bool) -> (Array[Json], Array[Js
     }
     _ => Map([])
   }
-  let msg_out = match msg {
-    Json::Object(fields)  => fields
-    _ => Map([])
-  }
+  let msg_out : Map[String, Json] = msg
   let calls : Array[Json] = []
   match msg_out.get("tool_calls") {
     Some(Json::Array(tcs)) => {
@@ -454,8 +436,8 @@ pub fn chat_digest(resp : Json, keep_reasoning : Bool) -> (Array[Json], Array[Js
               _ => "{}"
             }
             calls.push(obj([
-              ("call_id", json_option(f.get("id")))
-              ("name", name)
+              ("call_id", json_option(f.get("id"))),
+              ("name", name),
               ("arguments", jstrv(arguments))
             ]))
           }
@@ -518,7 +500,7 @@ pub fn chat_strip_images(items : Array[Json]) -> Int32 {
     match items[idx] {
       Json::Object(fields) => match fields.get("content") {
         Some(Json::Array(content)) => {
-          let mut new_content : Array[Json] = []
+          let new_content : Array[Json] = []
           for part in content {
             match part {
               Json::Object(pf) => match pf.get("type") {
@@ -556,10 +538,13 @@ fn mset_obj_key(item : Map[String, Json], key : String, value : Json) -> Json {
 fn set_obj_key(item : Json, key : String, value : Json) -> Json {
   match item {
     Json::Object(fields) => {
-      let mut out : Map[String, Json] = Map([])
+      let out : Map[String, Json] = Map([])
       for k in fields.keys() {
-        out[k] = if k == key { value } else { fields[k] }
+        out[k] = fields[k]
       }
+      // The key may be new (tool_calls, reasoning_details), so it is set
+      // after the copy rather than only inside the loop.
+      out[key] = value
       jobj(out)
     }
     _ => item
@@ -582,7 +567,7 @@ pub fn chat_strip_reasoning(items : Array[Json]) -> (Array[Json], Int32) {
           match f2.get(key) {
             Some(_) => {
               removed  = removed + 1
-              let mut f3 : Map[String, Json] = Map([])
+              let f3 : Map[String, Json] = Map([])
               for k in f2.keys() {
                 if k != key {
                   f3[k] = f2[k]
@@ -608,10 +593,10 @@ pub fn chat_tools(specs : Array[Json]) -> Array[Json] {
     match t {
       Json::Object(fields) => {
         out.push(obj([
-          ("type", jstrv("function"))
+          ("type", jstrv("function")),
           ("function", obj([
-            ("name", json_option(fields.get("name")))
-            ("description", json_option(fields.get("description")))
+            ("name", json_option(fields.get("name"))),
+            ("description", json_option(fields.get("description"))),
             ("parameters", json_option(fields.get("parameters")))
           ]))
         ]))
@@ -675,13 +660,13 @@ pub fn chat_usage(u : Json?) -> Json {
     _ => 0
   }
   let mut out = obj([
-    ("input_tokens", jnum(int_to_d(input)))
+    ("input_tokens", jnumi(input)),
     ("input_tokens_details", obj([
-      ("cached_tokens", jnum(int_to_d(cached)))
-      ("cache_write_tokens", jnum(int_to_d(written)))
-    ]))
-    ("output_tokens", jnum(int_to_d(output)))
-    ("output_tokens_details", obj([("reasoning_tokens", jnum(int_to_d(reasoning)))]))
+      ("cached_tokens", jnumi(cached)),
+      ("cache_write_tokens", jnumi(written))
+    ])),
+    ("output_tokens", jnumi(output)),
+    ("output_tokens_details", obj([("reasoning_tokens", jnumi(reasoning))]))
   ])
   match u {
     Json::Object(fields) => match fields.get("cost") {
@@ -711,7 +696,7 @@ pub fn chat_from_json(data : Json) -> Json {
     Some(Json::Object(m)) => m
     _ => Map([])
   }
-  let mut out = obj([("role", jstrv("assistant")), ("content", text_of_parts(msg.get("content")))])
+  let mut out = obj([("role", jstrv("assistant")), ("content", jstrv(text_of_parts(msg.get("content"))))])
   match msg.get("tool_calls") {
     Some(Json::Array(_)) => out = set_obj_key(out, "tool_calls", json_option(msg.get("tool_calls")))
     _ => ()
@@ -742,20 +727,22 @@ pub fn chat_from_json(data : Json) -> Json {
   }
   let status = if finish == "length" { "incomplete" } else { "completed" }
   let incomplete = if finish == "length" { obj([("reason", jstrv("length"))]) } else { jnullv() }
-  let refusal = if match msg.get("refusal") {
-    Some(x) => x is not None
+  let has_refusal = match msg.get("refusal") {
+    Some(Json::Null) => false
+    Some(_) => true
     None => false
-  } || finish == "content_filter" {
+  }
+  let refusal = if has_refusal || finish == "content_filter" {
     obj([("type", jstrv("refusal"))])
   } else {
     jnullv()
   }
   obj([
-    ("output", out)
-    ("usage", chat_usage(json_option(data_fields(data).get("usage"))))
-    ("model", json_option(data_fields(data).get("model")))
-    ("status", jstrv(status))
-    ("refusal", refusal)
+    ("output", out),
+    ("usage", chat_usage(data_fields(data).get("usage"))),
+    ("model", json_option(data_fields(data).get("model"))),
+    ("status", jstrv(status)),
+    ("refusal", refusal),
     ("incomplete_details", incomplete)
   ])
 }
@@ -768,17 +755,17 @@ fn data_fields(d : Json) -> Map[String, Json] {
 
 ///|
 /// Assemble a streamed Chat Completions call into the normalized response.
-pub fn chat_read_stream(lines : Array[String], agent : Agent) -> Json {
+pub fn chat_read_stream(lines : Array[String], agent : Agent) -> Json raise Error {
   let mut content = ""
   let mut reasoning = ""
   let mut model : String? = None
   let mut finish : String? = None
   let mut usage = jnullv()
-  let mut calls : Map[Int32, Json] = Map([])
+  let calls : Map[Int32, Json] = Map([])
   let mut done = false
   let mut started_reasoning = false
   let mut refused = false
-  let mut reasoning_details : Array[Json] = []
+  let reasoning_details : Array[Json] = []
   for (_event, data) in iter_sse(lines) {
     if data.trim() == "[DONE]" {
       done  = true
@@ -794,7 +781,7 @@ pub fn chat_read_stream(lines : Array[String], agent : Agent) -> Json {
           Some(Json::Null) => ()
           Some(err) => {
             let (code, _) = error_of(err)
-            raise StreamFailure(code, jobj([("error", err)]).stringify(), None)
+            raise StreamFailure(code, obj([("error", err)]).stringify(), None)
           }
           None => ()
         }
@@ -858,7 +845,7 @@ pub fn chat_read_stream(lines : Array[String], agent : Agent) -> Json {
                               Some(Json::Number(d, ..)) => d.to_int()
                               _ => calls_len(calls)
                             }
-                            let mut slot : Map[String, Json] = Map([])
+                            let slot : Map[String, Json] = Map([])
                             match calls.get(index) {
                               Some(Json::Object(sf)) => {
                                 for k in sf.keys() {
@@ -883,7 +870,7 @@ pub fn chat_read_stream(lines : Array[String], agent : Agent) -> Json {
                               Some(Json::Object(ff)) => ff
                               _ => Map([])
                             }
-                            let mut fn2 : Map[String, Json] = Map([])
+                            let fn2 : Map[String, Json] = Map([])
                             for k in cur_fn.keys() {
                               fn2[k] = cur_fn[k]
                             }
@@ -909,7 +896,7 @@ pub fn chat_read_stream(lines : Array[String], agent : Agent) -> Json {
                                   Some(v) => match slot.get(k) {
                                     Some(Json::Object(cur)) => match v {
                                       Json::Object(add) => {
-                                        let mut merged : Map[String, Json] = Map([])
+                                        let merged : Map[String, Json] = Map([])
                                         for kk in cur.keys() {
                                           merged[kk] = cur[kk]
                                         }
@@ -920,7 +907,7 @@ pub fn chat_read_stream(lines : Array[String], agent : Agent) -> Json {
                                       }
                                       _ => slot[k] = v
                                     }
-                                    None => slot[k] = v
+                                    _ => slot[k] = v
                                   }
                                   None => ()
                                 }
@@ -957,7 +944,7 @@ pub fn chat_read_stream(lines : Array[String], agent : Agent) -> Json {
   }
   Agent::on_stream(agent, "response.output_item.done", jnullv())
   Agent::on_stream(agent, "response.completed", jnullv())
-  let msg = obj([("role", jstrv("assistant")), ("content", jstrv(content))])
+  let mut msg = obj([("role", jstrv("assistant")), ("content", jstrv(content))])
   if calls_len(calls) > 0 {
     let indices : Array[Int32] = calls_keys(calls)
     sort_ints(indices)
@@ -972,7 +959,7 @@ pub fn chat_read_stream(lines : Array[String], agent : Agent) -> Json {
         Some(Json::String(s)) => s
         _ => "call_" + n.to_string()
       }
-      let mut cc : Map[String, Json] = Map([])
+      let cc : Map[String, Json] = Map([])
       for k in c.keys() {
         cc[k] = c[k]
       }
@@ -989,15 +976,18 @@ pub fn chat_read_stream(lines : Array[String], agent : Agent) -> Json {
     msg = set_obj_key(msg, "reasoning_details", jarr(reasoning_details))
   }
   let status = match finish {
-    Some(Json::String(s)) => s
+    Some(s) => s
     _ => ""
   }
   obj([
-    ("output", msg)
-    ("usage", chat_usage(usage_option(usage)))
-    ("model", json_option(model))
-    ("status", jstrv(if status == "length" { "incomplete" } else { "completed" }))
-    ("refusal", if refused || status == "content_filter" { obj([("type", jstrv("refusal"))]) } else { jnullv() })
+    ("output", msg),
+    ("usage", chat_usage(usage_option(usage))),
+    ("model", match model {
+      Some(m) => jstrv(m)
+      None => jnullv()
+    }),
+    ("status", jstrv(if status == "length" { "incomplete" } else { "completed" })),
+    ("refusal", if refused || status == "content_filter" { obj([("type", jstrv("refusal"))]) } else { jnullv() }),
     ("incomplete_details", if status == "length" { obj([("reason", jstrv("length"))]) } else { jnullv() })
   ])
 }
@@ -1057,7 +1047,7 @@ pub fn merge_stream_list(acc : Array[Json], incoming : Array[Json]) -> Unit {
               match acc[i] {
                 Json::Object(cur) => {
                   if cur.get("type") == fields.get("type") {
-                    let mut merged : Map[String, Json] = Map([])
+                    let merged : Map[String, Json] = Map([])
                     for k in cur.keys() {
                       merged[k] = cur[k]
                     }
@@ -1094,7 +1084,7 @@ pub fn merge_stream_list(acc : Array[Json], incoming : Array[Json]) -> Unit {
 ///|
 /// OpenRouter forwards Anthropic cache_control breakpoints on anthropic/* models.
 pub fn chat_mark_anthropic_cache(messages : Array[Json]) -> Array[Json] {
-  let mut out : Array[Json] = []
+  let out : Array[Json] = []
   for m in messages {
     out.push(m)
   }
@@ -1108,8 +1098,8 @@ pub fn chat_mark_anthropic_cache(messages : Array[Json]) -> Array[Json] {
         Some(Json::String(s)) => {
           if s.length() > 0 {
             out[idx] = set_obj_key(out[idx], "content", jarr([obj([
-              ("type", jstrv("text"))
-              ("text", jstrv(s))
+              ("type", jstrv("text")),
+              ("text", jstrv(s)),
               ("cache_control", obj([("type", jstrv("ephemeral"))]))
             ])]))
           }
@@ -1120,7 +1110,7 @@ pub fn chat_mark_anthropic_cache(messages : Array[Json]) -> Array[Json] {
               Json::Object(last) => match last.get("cache_control") {
                 Some(_) => ()
                 None => {
-                  let mut blocks : Array[Json] = []
+                  let blocks : Array[Json] = []
                   for i = 0; i < c.length(); i = i + 1 {
                     if i == c.length() - 1 {
                       blocks.push(set_obj_key(c[i], "cache_control", obj([("type", jstrv("ephemeral"))])))
@@ -1145,11 +1135,11 @@ pub fn chat_mark_anthropic_cache(messages : Array[Json]) -> Array[Json] {
 
 ///|
 /// The Chat Completions request body.
-pub fn chat_body(agent : Agent) -> Json {
+pub fn chat_body(agent : Agent) -> Json raise Error {
   let cfg = agent.cfg_of()
-  let (host, raw, slug) = chat_target(json_option(jget(cfg, "api_base")), json_option(jget(cfg, "model")))
+  let (host, raw, slug) = chat_target(jget(cfg, "api_base"), jget(cfg, "model"))
   let (send_reasoning, fill_empty) = chat_sends_reasoning(jget(cfg, "send_reasoning"), host, slug, agent.items.val)
-  let mistral = host_ends(host, "mistral.ai") || slug_starts_with_any(slug, mistral_models)
+  let mistral = host_ends(host, ["mistral.ai"]) || slug_starts_with_any(slug, mistral_models)
   let mut id_map : Map[String, String] = Map([])
   let mut messages : Array[Json] = [obj([("role", jstrv("system")), ("content", jstrv(agent.prompt_of()))])]
   let items = normalize_parts(agent.items.val)
@@ -1187,7 +1177,7 @@ pub fn chat_body(agent : Agent) -> Json {
             if !has_content && !has_tool_calls && !(send_reasoning && has_reasoning) {
               continue
             }
-            let mut m2 : Map[String, Json] = Map([])
+            let m2 : Map[String, Json] = Map([])
             for k in m.keys() {
               m2[k] = m[k]
             }
@@ -1204,7 +1194,7 @@ pub fn chat_body(agent : Agent) -> Json {
               }
             }
             if mistral && has_tool_calls {
-              let mut tcs : Array[Json] = []
+              let tcs : Array[Json] = []
               match m.get("tool_calls") {
                 Some(Json::Array(tcs0)) => {
                   for tc in tcs0 {
@@ -1215,7 +1205,7 @@ pub fn chat_body(agent : Agent) -> Json {
                           _ => ""
                         }, id_map)
                         id_map  = m3
-                        let mut tf2 : Map[String, Json] = Map([])
+                        let tf2 : Map[String, Json] = Map([])
                         for k in tf.keys() {
                           tf2[k] = if k == "id" { Json::Json(id) } else { tf[k] }
                         }
@@ -1238,7 +1228,7 @@ pub fn chat_body(agent : Agent) -> Json {
                 _ => ""
               }, id_map)
               id_map  = m3
-              let mut f2 : Map[String, Json] = Map([])
+              let f2 : Map[String, Json] = Map([])
               for k in fields.keys() {
                 f2[k] = if k == "tool_call_id" { Json::Json(id) } else { fields[k] }
               }
@@ -1248,7 +1238,7 @@ pub fn chat_body(agent : Agent) -> Json {
                 Some(Json::String(s)) => jstrv(s)
                 other => jstrv(text_of(other))
               }
-              messages.push(set_obj_key(fields, "content", content))
+              messages.push(set_obj_key(jobj(fields), "content", content))
             }
           }
           _ => {
@@ -1271,9 +1261,9 @@ pub fn chat_body(agent : Agent) -> Json {
   if contains_ci(host, "openrouter.ai") && (contains_ci(raw, "anthropic/") || str_starts_with(slug, "claude-")) {
     messages = chat_mark_anthropic_cache(messages)
   }
-  let mut pairs : Array[(String, Json)] = [
-    ("model", jstrv(deployment(str_of_json(jgetv(cfg, "model")), jget(cfg, "accounts"))))
-    ("messages", jarr(messages))
+  let pairs : Array[(String, Json)] = [
+    ("model", jstrv(deployment(str_of_json(jgetv(cfg, "model")), jget(cfg, "accounts")))),
+    ("messages", jarr(messages)),
     ("stream", if bool_of_cfg(cfg, "stream", true) { jboolv(true) } else { jboolv(false) })
   ]
   pairs.push(("tools", jarr(chat_tools(agent.tools_json_items()))))
@@ -1282,8 +1272,8 @@ pub fn chat_body(agent : Agent) -> Json {
   }
   match jget(cfg, "max_output_tokens") {
     Some(Json::Number(d, ..)) => {
-      let key = if str_starts_with(slug, "o1") || str_starts_with(slug, "o3") || str_starts_with(slug, "o4")
-          || str_starts_with(slug, "gpt-5") || str_starts_with(slug, "gpt-6") {
+      let key = if str_starts_with(slug, "o1") || str_starts_with(slug, "o3") || str_starts_with(slug, "o4") ||
+str_starts_with(slug, "gpt-5") || str_starts_with(slug, "gpt-6") {
         "max_completion_tokens"
       } else {
         "max_tokens"
@@ -1343,7 +1333,7 @@ pub fn normalize_parts(items : Array[Json]) -> Array[Json] {
     match it {
       Json::Object(fields) => match fields.get("content") {
         Some(Json::Array(blocks)) => {
-          let mut new_blocks : Array[Json] = []
+          let new_blocks : Array[Json] = []
           for b in blocks {
             new_blocks.push(part_of(b))
           }
@@ -1373,8 +1363,9 @@ fn part_of(block : Json) -> Json {
           _ => block
         }
       } else if kind == "image_url" || kind == "input_image" || kind == "image" {
-        match anthropic_valid_image_source(fields.get("source")) {
-          true => block
+        match fields.get("source") {
+          Some(Json::Object(_)) => block
+          _ => block
           _ => {
             let detail = match fields.get("detail") {
               Some(Json::String(s)) => s
@@ -1438,7 +1429,7 @@ fn merge_objects(a : Json, b : Json) -> Json {
   match a {
     Json::Object(fields) => match b {
       Json::Object(more) => {
-        let mut out : Map[String, Json] = Map([])
+        let out : Map[String, Json] = Map([])
         for k in fields.keys() {
           out[k] = fields[k]
         }
@@ -1446,7 +1437,7 @@ fn merge_objects(a : Json, b : Json) -> Json {
           match out.get(k) {
             Some(Json::Object(cur)) => match more.get(k) {
               Some(Json::Object(add)) => {
-                let mut merged : Map[String, Json] = Map([])
+                let merged : Map[String, Json] = Map([])
                 for kk in cur.keys() {
                   merged[kk] = cur[kk]
                 }
@@ -1457,7 +1448,7 @@ fn merge_objects(a : Json, b : Json) -> Json {
               }
               _ => out[k] = more[k]
             }
-            None => out[k] = more[k]
+            _ => out[k] = more[k]
           }
         }
         jobj(out)
@@ -1469,7 +1460,7 @@ fn merge_objects(a : Json, b : Json) -> Json {
 }
 
 ///|
-pub fn chat_send(agent : Agent, token : String?, kind : String) -> Json {
+pub fn chat_send(agent : Agent, token : String?, kind : String) -> Json raise Error {
   let cfg = agent.cfg_of()
   match jget(cfg, "api_base") {
     Some(_) => ()
@@ -1480,7 +1471,7 @@ pub fn chat_send(agent : Agent, token : String?, kind : String) -> Json {
   let mut headers = obj([("Content-Type", jstrv("application/json"))])
   match token {
     Some(t) => {
-      let mut h : Map[String, Json] = Map([])
+      let h : Map[String, Json] = Map([])
       for k in match headers {
         Json::Object(fields)  => fields.keys()
         _ => []
@@ -1500,7 +1491,7 @@ pub fn chat_send(agent : Agent, token : String?, kind : String) -> Json {
       Some(Json::String(s)) => s
       _ => ""
     }
-    let mut h : Map[String, Json] = Map([])
+    let h : Map[String, Json] = Map([])
     for k in match headers {
       Json::Object(fields)  => fields.keys()
       _ => []

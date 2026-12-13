@@ -37,12 +37,12 @@ pub fn sha256_hex(data : Bytes) -> String {
     msg.push(length_bytes[j])
   }
   for chunk = 0; chunk < msg.length(); chunk = chunk + 64 {
-    let w : FixedArray[UInt32] = FixedArray::make(64, (0).to_uint32())
+    let w : FixedArray[UInt32] = FixedArray::make(64, 0)
     for i = 0; i < 16; i = i + 1 {
-      w[i] = (msg[chunk + i * 4].to_uint32() << 24)
-        | (msg[chunk + i * 4 + 1].to_uint32() << 16)
-        | (msg[chunk + i * 4 + 2].to_uint32() << 8)
-        | msg[chunk + i * 4 + 3].to_uint32()
+      w[i] = (msg[chunk + i * 4].to_int().reinterpret_as_uint() << 24)
+        | (msg[chunk + i * 4 + 1].to_int().reinterpret_as_uint() << 16)
+        | (msg[chunk + i * 4 + 2].to_int().reinterpret_as_uint() << 8)
+        | msg[chunk + i * 4 + 3].to_int().reinterpret_as_uint()
     }
     for i = 16; i < 64; i = i + 1 {
       let s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3)
@@ -59,7 +59,7 @@ pub fn sha256_hex(data : Bytes) -> String {
     let mut hh = h[7]
     for i = 0; i < 64; i = i + 1 {
       let s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)
-      let ch = (e & f) ^ ((~e) & g)
+      let ch = (e & f) ^ (e.lnot() & g)
       let temp1 = hh + s1 + ch + k[i] + w[i]
       let s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)
       let maj = (a & b) ^ (a & c) ^ (b & c)
@@ -91,11 +91,10 @@ pub fn sha256_hex(data : Bytes) -> String {
 
 fn hex8(v : UInt32) -> String {
   let digits = "0123456789abcdef"
-  let bytes = v.to_be_bytes()
   let mut out = ""
-  for b in bytes {
-    out = out + digits.unsafe_substring(start=(b >> 4) & 0xf, end=((b >> 4) & 0xf) + 1)
-    out = out + digits.unsafe_substring(start=b & 0xf, end=(b & 0xf) + 1)
+  for s = 28; s >= 0; s = s - 4 {
+    let n = ((v >> s) & 0xf).to_int()
+    out = out + digits.unsafe_substring(start=n, end=n + 1)
   }
   out
 }

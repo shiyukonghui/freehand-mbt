@@ -101,6 +101,14 @@ pub fn prov_strip_reasoning(agent : Agent) -> (Array[Json], Int32) {
 
 ///|
 pub fn prov_send(agent : Agent, token : String?, kind : String) -> Json {
+  // The senders raise on transport failures and the agent loop reports those, so a failure degrades to a null step.
+  send_inner(agent, token, kind) catch {
+    _ => jnullv()
+  }
+}
+
+///|
+fn send_inner(agent : Agent, token : String?, kind : String) -> Json raise Error {
   match agent.provider.val {
     Responses => responses_send(agent, token, kind)
     Chat => chat_send(agent, token, kind)
@@ -175,43 +183,61 @@ pub fn api_key(env_name : String?) -> String? {
     None => None
   }
 }
+
+///|
 fn saved_api_key(name : String) -> String? {
   match Store::new(None).home_key(name) {
     Some(s) => Some(s)
     None => None
   }
 }
+
+///|
 pub fn tool_specs(user : String) -> Array[Json] {
-  let desc = "Run a bash command (bash -lc) as " + user + " in the workdir from config.json. Returns combined stdout+stderr and the "
-    + "exit code; the process group is killed after timeout_s seconds (default from config.json). For a job that should keep "
-    + "running, start it detached and log to a file: nohup CMD > LOG 2>&1 &  then read LOG later."
-  let descParam = "Required: a clear, concise description of what this command does, in active voice and in the person's language. "
-    + "Never use words like 'complex' or 'risk'; just describe what it does. Use plain words, not internal reasoning. "
-    + "Do not echo the command's text, flags or file paths: the person often reads this description without seeing the command. "
-    + "For simple commands (git, npm, standard CLI tools), keep it brief (about 5-10 English words, or similarly concise in "
-    + "the person's language): ls to 'List files in current directory'; git status to 'Show working tree status'; "
-    + "npm install to 'Install package dependencies'. "
-    + "For commands harder to parse at a glance (pipes, obscure flags, etc.), add enough context to clarify what they do: "
-    + "find . -name '.tmp' -delete to 'Find and delete temporary files recursively'."
-  let params = jobj([
-    ("type", jstrv("object"))
-    ("properties", jobj([
-      ("command", jobj([("type", jstrv("string"))]))
-      ("timeout_s", jobj([("type", jstrv("integer")), ("description", jstrv("seconds before the command is killed"))]))
-      ("description", jobj([("type", jstrv("string")), ("description", jstrv(descParam))]))
-    ]))
-    ("required", jarr([jstrv("command"), jstrv("description")]))
-    ("additionalProperties", jboolv(false))
+  // MoonBit has no implicit string concatenation, so every continuation line keeps its own trailing operator.
+  let desc = "Run a bash command (bash -lc) as " + user +
+    " in the workdir from config.json. Returns combined stdout+stderr and the " +
+    "exit code; the process group is killed after timeout_s seconds " +
+    "(default from config.json). For a job that should keep running, start it " +
+    "detached and log to a file: nohup CMD > LOG 2>&1 &  then read LOG later."
+  let descParam = "Required: a clear, concise description of what this command does, in active voice " +
+    "and in the person's language. Never use words like 'complex' or 'risk'; just describe what " +
+    "it does. Use plain words, not internal reasoning. Do not echo the command's text, flags or " +
+    "file paths: the person often reads this description without seeing the command. For simple " +
+    "commands (git, npm, standard CLI tools), keep it brief (about 5-10 English words, or " +
+    "similarly concise in the person's language): ls to 'List files in current directory'; git " +
+    "status to 'Show working tree status'; npm install to 'Install package dependencies'. For " +
+    "commands harder to parse at a glance (pipes, obscure flags, etc.), add enough context to " +
+    "clarify what they do: find . -name '.tmp' -delete to 'Find and delete temporary files " +
+    "recursively'."
+  // obj() takes (key, value) pairs while jobj() takes a Map, so the literal form here must be obj().
+  let params = obj([
+    ("type", jstrv("object")),
+    ("properties", obj([
+      ("command", obj([("type", jstrv("string"))])),
+      ("timeout_s", obj([
+        ("type", jstrv("integer")),
+        ("description", jstrv("seconds before the command is killed")),
+      ])),
+      ("description", obj([
+        ("type", jstrv("string")),
+        ("description", jstrv(descParam)),
+      ])),
+    ])),
+    ("required", jarr([jstrv("command"), jstrv("description")])),
+    ("additionalProperties", jboolv(false)),
   ])
   [
-    jobj([
-      ("type", jstrv("function"))
-      ("name", jstrv("bash"))
-      ("description", jstrv(desc))
-      ("parameters", params)
+    obj([
+      ("type", jstrv("function")),
+      ("name", jstrv("bash")),
+      ("description", jstrv(desc)),
+      ("parameters", params),
     ])
   ]
 }
+
+///|
 /// The error code inside a service's error body.
 pub fn error_code(body : String) -> String? {
   match parse(body.to_string_view()) {
@@ -277,63 +303,75 @@ pub fn error_detail(body : String) -> String {
       if inner.length() > 0 {
         inner
       } else {
-        strip_html(text)
+        strip_html(text.to_owned())
       }
     }
-    _ => strip_html(text)
+    _ => strip_html(text.to_owned())
   }
 }
+
+///|
 fn innermost(message : String) -> String {
   let start = str_find(message, "{")
   if start >= 0 {
-    match parse(message.unsafe_substring(start=start, end=message.length()).to_string_view()) {
+    let tail = message[start:].to_owned()
+    match parse(tail.to_string_view()) {
       Some(Json::Object(_)) | Some(Json::Array(_)) => {
-        let deeper = error_detail(message.unsafe_substring(start=start, end=message.length()))
-        if deeper.length() > 0 && deeper.unsafe_substring(start=0, end=1) != "{") {
+        let deeper = error_detail(tail)
+        if deeper.length() > 0 && deeper[0:1] != "{" {
           return deeper
         }
       }
       _ => ()
     }
   }
-  squash(message).unsafe_substring(start=0, end=400)
+  let flat = squash(message)
+  flat[0:400].to_owned()
 }
+
+///|
 fn strip_html(text : String) -> String {
   match extract_title(text) {
-    Some(t) => t.unsafe_substring(start=0, end=200)
+    Some(t) => t[0:200].to_owned()
     None => {
       let s = squash(text)
       if s.length() > 0 { s } else { "no details" }
     }
   }
 }
+
+///|
 fn extract_title(text : String) -> String? {
   let lower = "<title>"
   let idx = str_find_ci(text, lower)
   if idx < 0 {
     return None
   }
-  let rest = text.unsafe_substring(start=idx + lower.length(), end=text.length())
+  let rest = text[idx + lower.length():].to_owned()
   let end_idx = str_find_ci(rest, "</title>")
   if end_idx < 0 {
     return None
   }
-  Some(rest.unsafe_substring(start=0, end=end_idx).trim().to_owned())
+  Some(rest[0:end_idx].trim().to_owned())
 }
+
+///|
 fn str_find_ci(text : String, needle : String) -> Int32 {
   let upper = text.to_upper()
   str_find(upper, needle.to_upper())
 }
+
+///|
 fn squash(text : String) -> String {
   // replace tags with spaces, then collapse whitespace
   let mut out = ""
   let mut in_tag = false
   for ch in text {
     if ch == '<' {
-      in_tag  = true
+      in_tag = true
       out = out + " "
     } else if ch == '>' {
-      in_tag  = false
+      in_tag = false
       out = out + " "
     } else if !in_tag {
       out = out + ch.to_string()
@@ -341,6 +379,8 @@ fn squash(text : String) -> String {
   }
   collapse_ws(out).trim().to_owned()
 }
+
+///|
 fn collapse_ws(text : String) -> String {
   let mut out = ""
   let mut prev_space = false
@@ -365,7 +405,8 @@ pub fn image_input_error(body : String) -> Bool {
     "input_image image_url normalization error", "invalid_image", "invalid image", "image data"
   ])
   let has_invalid = contains_ci(body, "invalid_image") || contains_ci(body, "invalid image")
-  let has_image_data = contains_ci(body, "image data") && (contains_ci(body, "invalid") || contains_ci(body, "valid image") || contains_ci(body, "decode"))
+  let has_image_data = contains_ci(body, "image data") &&
+    (contains_ci(body, "invalid") || contains_ci(body, "valid image") || contains_ci(body, "decode"))
   has_word && (has_invalid || has_image_data)
 }
 
@@ -373,10 +414,10 @@ pub fn image_input_error(body : String) -> Bool {
 /// The unpaired-tool-call error patterns of the three APIs.
 pub fn unpaired_error(body : String) -> Bool {
   ci_any(body, [
-    "tool_use ids were found without tool_result blocks"
-    "No tool output found for function call"
-    "must be followed by tool messages responding to each"
-    "number of function response parts"
+    "tool_use ids were found without tool_result blocks",
+    "No tool output found for function call",
+    "must be followed by tool messages responding to each",
+    "number of function response parts",
     "not the same number of function calls and responses"
   ])
 }

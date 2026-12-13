@@ -189,7 +189,7 @@ fn json_strings(items : Array[String]) -> String {
   for item in items {
     arr.push(Json::Json(item))
   }
-  Json::array(arr).stringify(),
+  Json::array(arr).stringify()
 }
 
 ///|

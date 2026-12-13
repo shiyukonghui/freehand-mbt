@@ -20,6 +20,16 @@ let no_adaptive_thinking : Array[String] = [
 ]
 
 
+///|
+/// The fields of a Json object (an empty map for anything else).
+fn as_map(j : Json) -> Map[String, Json] {
+  match j {
+    Json::Object(fields) => fields
+    _ => Map([])
+  }
+}
+
+///|
 fn opt_str(s : String?) -> String {
   match s {
     Some(v) => v
@@ -44,7 +54,14 @@ pub fn anthropic_user(parts : Array[Json]) -> Json {
           }
           let (media, data) = data_url(url)
           match media {
-            Some(m) => content.push(obj([("type", jstrv("image")), ("source", obj([("type", jstrv("base64")), ("media_type", jstrv(m)), ("data", opt_str(data))]))]))
+            Some(m) => content.push(obj([
+              ("type", jstrv("image")),
+              ("source", obj([
+                ("type", jstrv("base64")),
+                ("media_type", jstrv(m)),
+                ("data", jstrv(opt_str(data))),
+              ])),
+            ]))
             None => content.push(obj([("type", jstrv("text")), ("text", jstrv(str_of_json(mgetv(fields, "text"))))]))
           }
         } else {
@@ -65,7 +82,7 @@ pub fn anthropic_note(text : String) -> Json {
 ///|
 pub fn anthropic_add_note(agent : Agent, text : String) -> Unit {
   let items = agent.items.val
-  let system = takes_system(str_of_json(mgetv(agent.cfg_of(), "model")))
+  let system = takes_system(str_of_json(jgetv(agent.cfg_of(), "model")))
   let last = if items.length() > 0 { items[items.length() - 1] } else { jnullv() }
   match last {
     Json::Object(fields) => match fields.get("role") {
@@ -110,7 +127,12 @@ pub fn anthropic_pair_calls(items : Array[Json], text : String) -> (Array[Json],
                 Some(Json::String("tool_use")) => match fields.get("id") {
                   Some(Json::String(id)) => {
                     if contains_str(missing, id) {
-                      blocks.push(obj([("type", jstrv("tool_result")), ("tool_use_id", Json::Json(id)), ("content", jstrv(text)), ("is_error", jboolv(true))]))
+                      blocks.push(obj([
+                        ("type", jstrv("tool_result")),
+                        ("tool_use_id", Json::Json(id)),
+                        ("content", jstrv(text)),
+                        ("is_error", jboolv(true)),
+                      ]))
                     }
                   }
                   _ => ()
@@ -275,7 +297,12 @@ pub fn anthropic_digest(resp : Json, keep_reasoning : Bool) -> (Array[Json], Arr
             ("call_id", mgetv(fields, "id")),
             ("name", mgetv(fields, "name")),
             ("arguments", jstrv(input.stringify())),
-            ("invalid", if cut { jstrv("the response was cut off before this call was complete; it was not run") } else { jnullv() }),
+            // The call was cut off mid-stream, so the model is told it was never run.
+            ("invalid", if cut {
+              jstrv("the response was cut off before this call was complete; it was not run")
+            } else {
+              jnullv()
+            }),
           ]))
         }
         _ => ()
@@ -402,7 +429,7 @@ pub fn anthropic_sendable(items : Array[Json]) -> Array[Json] {
           }
         }
         Some(other) => {
-          if text_of(other).length() > 0 {
+          if text_of(Some(other)).length() > 0 {
             out.push(m)
           }
         }
@@ -424,7 +451,7 @@ pub fn anthropic_tools(specs : Array[Json]) -> Array[Json] {
         ("description", mgetv(fields, "description")),
         ("input_schema", mgetv(fields, "parameters")),
         ("eager_input_streaming", jboolv(true)),
-      ])),
+      ]))
       _ => ()
     }
   }
@@ -433,13 +460,22 @@ pub fn anthropic_tools(specs : Array[Json]) -> Array[Json] {
 
 ///|
 pub fn anthropic_tool_result(call_id : String, output : String) -> Json {
-  obj([("role", jstrv("user")), ("content", jarr([obj([("type", jstrv("tool_result")), ("tool_use_id", Json::Json(call_id)), ("content", jstrv(output))])]))])
+  obj([
+    ("role", jstrv("user")),
+    ("content", jarr([
+      obj([
+        ("type", jstrv("tool_result")),
+        ("tool_use_id", Json::Json(call_id)),
+        ("content", jstrv(output)),
+      ]),
+    ])),
+  ])
 }
 
 ///|
 pub fn anthropic_params(agent : Agent) -> Json {
   let cfg = agent.cfg_of()
-  let model = str_of_json(mgetv(cfg, "model"))
+  let model = str_of_json(jgetv(cfg, "model"))
   let old = starts_with_any(claude_name(model), no_adaptive_thinking)
   let max_tokens = match jget(cfg, "max_output_tokens") {
     Some(Json::Number(d, ..)) => d.to_int()
@@ -468,12 +504,12 @@ pub fn anthropic_params(agent : Agent) -> Json {
   }
   let pairs : Array[(String, Json)] = [
     ("model", jstrv(deployment(model, jget(cfg, "accounts")))),
-    ("max_tokens", jnum(int_to_d(max_tokens))),
+    ("max_tokens", jnum(max_tokens.to_double())),
     ("system", jstrv(agent.prompt_of())),
     ("messages", jarr(fixed)),
     ("tools", jarr(anthropic_tools(agent.tools_json_items()))),
     ("cache_control", obj([("type", jstrv("ephemeral"))])),
-  ],
+  ]
   let effort = match jget(cfg, "reasoning_effort") {
     Some(Json::String(s)) => if s.length() == 0 { "medium" } else { s }
     _ => "medium"
@@ -539,13 +575,18 @@ pub fn anthropic_send(agent : Agent, token : String?, kind : String) -> Json rai
   let params = anthropic_params(agent)
   agent.sending(params, "messages")
   let sent = set_obj_key(params, "messages", jarr(anthropic_sendable(agent.items.val)))
-  let headers : Map[String, Json] = Map([])
-  let headers = mset_obj_key(Map([]), "Content-Type", jstrv("application/json"))
-  let headers = mset_obj_key(headers, "x-api-key", jstrv(t))
-  let headers = mset_obj_key(headers, "anthropic-version", jstrv("2023-06-01"))
-  let headers = mset_obj_key(headers, "authorization", jstrv("Bearer " + t))
+  // mset_obj_key returns a Json, so the header map is seeded once and then rebuilt from it.
+  let mut headers = mset_obj_key(Map([]), "Content-Type", jstrv("application/json"))
+  match token {
+    Some(t) => {
+      headers = mset_obj_key(as_map(headers), "x-api-key", jstrv(t))
+      headers = mset_obj_key(as_map(headers), "anthropic-version", jstrv("2023-06-01"))
+      headers = mset_obj_key(as_map(headers), "authorization", jstrv("Bearer " + t))
+    }
+    None => ()
+  }
   let url = trim_right(base, "/") + "/v1/messages"
-  post(agent, url, jobj(headers), sent, "anthropic")
+  post(agent, url, headers, sent, "anthropic")
 }
 
 ///|

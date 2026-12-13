@@ -11,8 +11,8 @@ pub fn responses_user(parts : Array[Json]) -> Json {
 ///|
 pub fn responses_note(text : String) -> Json {
   obj([
-    ("type", jstrv("message"))
-    ("role", jstrv("developer"))
+    ("type", jstrv("message")),
+    ("role", jstrv("developer")),
     ("content", jarr([obj([("type", jstrv("input_text")), ("text", jstrv(text))])]))
   ])
 }
@@ -65,7 +65,11 @@ pub fn responses_pair_calls(items : Array[Json], text : String) -> (Array[Json],
       }
       pending = []
     }
-    if it is not None {
+    let is_null = match it {
+      Json::Null => true
+      _ => false
+    }
+    if !is_null {
       out.push(it)
     }
     if is_call {
@@ -110,7 +114,7 @@ pub fn responses_digest(resp : Json, keep_reasoning : Bool) -> (Array[Json], Arr
     }
     _ => []
   }
-  let mut kept : Array[Json] = []
+  let kept : Array[Json] = []
   let mut text = ""
   for it in output {
     match it {
@@ -123,7 +127,9 @@ pub fn responses_digest(resp : Json, keep_reasoning : Bool) -> (Array[Json], Arr
           "reasoning" => {
             if keep_reasoning {
               match fields.get("encrypted_content") {
-                Some(Json::String(_)) => kept.push(pick_keys(fields, ["type", "id", "summary", "encrypted_content", "content"]))
+                Some(Json::String(_)) => kept.push(pick_keys(fields, [
+                  "type", "id", "summary", "encrypted_content", "content",
+                ]))
                 _ => ()
               }
             }
@@ -141,9 +147,9 @@ pub fn responses_digest(resp : Json, keep_reasoning : Bool) -> (Array[Json], Arr
               kept.push(it)
             } else {
               kept.push(obj([
-                ("type", jstrv("message"))
-                ("role", jstrv(role))
-                ("id", json_option(fields.get("id")))
+                ("type", jstrv("message")),
+                ("role", jstrv(role)),
+                ("id", json_option(fields.get("id"))),
                 ("content", json_option(fields.get("content")))
               ]))
               text = text + text_of_parts(fields.get("content"))
@@ -298,7 +304,7 @@ pub fn responses_body(agent : Agent) -> Json {
           Some(Json::String(s)) => s
           _ => ""
         }
-        let in_unsent = contains_str(responses_unsent_id, t) && fields.contains_key("id")
+        let in_unsent = contains_str(responses_unsent_id, t) && fields.get("id") is Some(_)
         if in_unsent {
           stripped.push(pick_keys(fields, object_keys_without(fields, "id")))
         } else {
@@ -312,25 +318,37 @@ pub fn responses_body(agent : Agent) -> Json {
     Some(Json::String(s)) => if s.length() == 0 { "medium" } else { s }
     _ => "medium"
   }
-  let mut pairs : Array[(String, Json)] = [
-    ("model", jstrv(deployment(str_of_json(jgetv(cfg, "model")), jget(cfg, "accounts"))))
-    ("instructions", jstrv(agent.prompt_of()))
-    ("input", jarr(stripped))
-    ("tools", agent.tools_json())
-    ("parallel_tool_calls", if bool_of_cfg(cfg, "parallel_tool_calls", true) { jboolv(true) } else { jboolv(false) })
-    ("reasoning", obj([("effort", jstrv(effort))]))
-    ("store", jboolv(false))
-    ("include", jarr([jstrv("reasoning.encrypted_content")]))
-    ("stream", if bool_of_cfg(cfg, "stream", true) || agent_kind_of(agent) == "chatgpt" { jboolv(true) } else { jboolv(false) })
+  let pairs : Array[(String, Json)] = [
+    ("model", jstrv(deployment(str_of_json(jgetv(cfg, "model")), jget(cfg, "accounts")))),
+    ("instructions", jstrv(agent.prompt_of())),
+    ("input", jarr(stripped)),
+    ("tools", agent.tools_json()),
+    ("parallel_tool_calls", if bool_of_cfg(cfg, "parallel_tool_calls", true) { jboolv(true) } else { jboolv(false) }),
+    ("reasoning", obj([("effort", jstrv(effort))])),
+    ("store", jboolv(false)),
+    ("include", jarr([jstrv("reasoning.encrypted_content")])),
+    ("stream", if bool_of_cfg(cfg, "stream", true) || agent_kind_of(agent) == "chatgpt" {
+      jboolv(true)
+    } else {
+      jboolv(false)
+    }),
   ]
   match jget(cfg, "service_tier") {
-    Some(v) => if v is not None { pairs.push(("service_tier", v)) }
+    Some(v) => {
+      let is_null = match v {
+        Json::Null => true
+        _ => false
+      }
+      if !is_null {
+        pairs.push(("service_tier", v))
+      }
+    }
     None => ()
   }
   match jstr(jget(cfg, "reasoning_summary")) {
     Some(s) => {
       // reasoning.summary is nested: rebuild the reasoning object
-      let mut body = obj(pairs)
+      let body = obj(pairs)
       let reasoning = match body {
         Json::Object(fields) => match fields.get("reasoning") {
           Some(Json::Object(rf)) => rf
@@ -338,12 +356,12 @@ pub fn responses_body(agent : Agent) -> Json {
         }
         _ => Map([])
       }
-      let mut r2 : Map[String, Json] = Map([])
+      let r2 : Map[String, Json] = Map([])
       for k in reasoning.keys() {
         r2[k] = reasoning[k]
       }
       r2["summary"] = jstrv(s)
-      let mut b2 : Map[String, Json] = Map([])
+      let b2 : Map[String, Json] = Map([])
       for k in match body {
         Json::Object(fields)  => fields.keys()
         _ => []
@@ -369,7 +387,7 @@ fn object_keys_without(fields : Map[String, Json], drop : String) -> Array[Strin
   out
 }
 fn str_of_json(j : Json) -> String {
-  match jstr(j) {
+  match jstr(Some(j)) {
     Some(s) => s
     None => ""
   }
@@ -389,13 +407,13 @@ fn agent_kind_of(agent : Agent) -> String {
 }
 
 ///|
-pub fn responses_send(agent : Agent, token : String?, kind : String) -> Json {
+pub fn responses_send(agent : Agent, token : String?, kind : String) -> Json raise Error {
   let cfg = agent.cfg_of()
   let body = responses_body(agent)
   let mut headers = obj([("Content-Type", jstrv("application/json"))])
   match token {
     Some(t) => {
-      let mut h : Map[String, Json] = Map([])
+      let h : Map[String, Json] = Map([])
       for k in match headers {
         Json::Object(fields)  => fields.keys()
         _ => []
@@ -415,7 +433,7 @@ pub fn responses_send(agent : Agent, token : String?, kind : String) -> Json {
       Some(Json::String(s)) => s
       _ => ""
     }
-    let mut h : Map[String, Json] = Map([])
+    let h : Map[String, Json] = Map([])
     for k in match headers {
       Json::Object(fields)  => fields.keys()
       _ => []

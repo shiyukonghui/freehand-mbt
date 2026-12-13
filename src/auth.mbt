@@ -268,16 +268,16 @@ pub fn Store::access_token(self : Store, force_refresh : Bool) -> Result[String,
 /// POST an x-www-form-urlencoded body; the JSON response, or None on an error status.
 fn post_form(url : String, fields : Json) -> Json? {
   let mut body = ""
-  let keys : Array[String] = json_keys(fields)
+  let keys : Array[String] = map_keys(as_map(fields))
   let mut i = 0
   while i < keys.length() {
     if i > 0 {
       body = body + "&"
     }
-    body = body + url_encode(keys[i]) + "=" + url_encode(str_of_json(jget(fields, keys[i])))
+    body = body + url_encode(keys[i]) + "=" + url_encode(str_of_json(mgetv(as_map(fields), keys[i])))
     i = i + 1
   }
-  let res = http_post(url, obj([("Content-Type", jstrv("application/x-www-form-urlencoded"))]).stringify(), jstrv(body), false)
+  let res = http_post(url, obj([("Content-Type", jstrv("application/x-www-form-urlencoded"))]).stringify(), body, false)
   match jget(res, "status") {
     Some(Json::Number(d, ..)) => {
       if d.to_int() >= 400 {
@@ -300,7 +300,8 @@ fn url_encode(s : String) -> String {
   let mut out = ""
   for ch in s {
     let code = ch.to_int()
-    let ok = ((code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || (ch == 45 || ch == 46 || ch == 95 || ch == 126))
+    let ok = ((code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) ||
+      (code == 45 || code == 46 || code == 95 || code == 126))
     if ok {
       out = out + ch.to_string()
     } else {
@@ -312,5 +313,7 @@ fn url_encode(s : String) -> String {
 
 fn hex2(v : Int32) -> String {
   let digits = "0123456789ABCDEF"
-  digits.unsafe_substring(start=(v >> 4) & 0xf, end=((v >> 4) & 0xf) + 1) + digits.unsafe_substring(start=v & 0xf, end=(v & 0xf) + 1)
+  let hi = (v >> 4) & 0xf
+  let lo = v & 0xf
+  digits.unsafe_substring(start=hi, end=hi + 1) + digits.unsafe_substring(start=lo, end=lo + 1)
 }

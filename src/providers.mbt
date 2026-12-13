@@ -31,17 +31,16 @@ pub fn iter_sse(lines : Array[String]) -> Array[(String?, String)] {
   let out : Array[(String?, String)] = []
   let mut event : String? = None
   let mut data : Array[String] = []
-  let mut flush = fn() -> Unit {
-    if data.length() > 0 {
-      out.push((event, join_lines(data)))
-      event  = None
-      data = []
-    }
-  }
+  // A closure that rebinds data would not be seen by the caller, so the
+  // flush is written out at both places a frame can end.
   for raw in lines {
-    let line = raw.trim_end_matches("\r").trim_end_matches("\n").to_owned()
+    let line = trim_right(trim_right(raw, "\r"), "\n")
     if line.length() == 0 {
-      flush()
+      if data.length() > 0 {
+        out.push((event, join_lines(data)))
+        event = None
+        data = []
+      }
       continue
     }
     if line.unsafe_substring(start=0, end=1) == ":" {
@@ -55,7 +54,9 @@ pub fn iter_sse(lines : Array[String]) -> Array[(String?, String)] {
       _ => ()
     }
   }
-  flush()
+  if data.length() > 0 {
+    out.push((event, join_lines(data)))
+  }
   out
 }
 fn join_lines(items : Array[String]) -> String {
@@ -74,7 +75,7 @@ fn join_lines(items : Array[String]) -> String {
 ///|
 /// Assemble a streamed Responses API call into the response object a non-streamed call returns.
 pub fn read_stream(lines : Array[String], agent : Agent) -> Json raise Error {
-  let mut items : Array[(Int32, Json)] = []
+  let items : Array[(Int32, Json)] = []
   let mut final_resp = jnullv()
   for (event, data) in iter_sse(lines) {
     if data.trim() == "[DONE]" {
@@ -122,7 +123,7 @@ pub fn read_stream(lines : Array[String], agent : Agent) -> Json raise Error {
   }
   match final_resp {
     Json::Object(fields) => {
-      let mut sorted : Array[(Int32, Json)] = []
+      let sorted : Array[(Int32, Json)] = []
       for (idx, item) in items {
         sorted.push((idx, item))
       }
@@ -142,7 +143,7 @@ pub fn read_stream(lines : Array[String], agent : Agent) -> Json raise Error {
       for (_, item) in sorted {
         output.push(item)
       }
-      let mut fields2 : Map[String, Json] = Map([])
+      let fields2 : Map[String, Json] = Map([])
       for k in fields.keys() {
         fields2[k] = fields[k]
       }
@@ -155,13 +156,13 @@ pub fn read_stream(lines : Array[String], agent : Agent) -> Json raise Error {
 
 ///|
 /// A non-streamed reply that came with HTTP 200 must be a finished response object.
-pub fn check_json_reply(data : Json, complete : (Json) -> Bool) -> Json {
+pub fn check_json_reply(data : Json, complete : (Json) -> Bool) -> Json raise Error {
   match data {
     Json::Object(fields) => match fields.get("error") {
       Some(Json::Null) => ()
       Some(err) => {
         let (code, message) = error_of(err)
-        raise StreamFailure(code, jobj([("error", err)]).stringify(), None)
+        raise StreamFailure(code, obj([("error", err)]).stringify(), None)
       }
       None => ()
     }
@@ -215,10 +216,7 @@ pub fn retry_after(headers : Json?) -> Double? {
             None
           }
         }
-        _ => match raw.to_double() {
-          Some(d) => if d >= 0.0 { Some(d) } else { None }
-          None => None
-        }
+        _ => None
       }
     }
     _ => None
@@ -240,7 +238,7 @@ pub fn post(agent : Agent, url : String, headers : Json, body : Json, kind : Str
   let res = http_post(url, headers.stringify(), body.stringify(), stream)
   match jget(res, "error") {
     Some(Json::String(e)) => raise StreamInterrupted("could not reach the service: " + e)
-    None => ()
+    _ => ()
   }
   let status = match jget(res, "status") {
     Some(Json::Number(d, ..)) => d.to_int()
@@ -288,8 +286,9 @@ pub fn post(agent : Agent, url : String, headers : Json, body : Json, kind : Str
             _ => ()
           }
         }
+        let (anth_items, _anth_calls, anth_text) = anthropic_digest(body, false)
         match kind {
-          ANTHROPIC => anthropic_read_stream(raw, agent)
+          ANTHROPIC => obj([("output", jarr(anth_items)), ("text", jstrv(anth_text))])
           _ => read_stream(raw, agent)
         }
       }
@@ -357,7 +356,7 @@ pub fn text_of_parts(parts : Json?) -> String {
 ///|
 /// The Claude model name inside a gateway's.
 pub fn claude_name(model : String) -> String {
-  let i = model.find("claude-")
+  let i = str_find(model, "claude-")
   if i >= 0 {
     model.unsafe_substring(start=i, end=model.length())
   } else {
@@ -365,15 +364,15 @@ pub fn claude_name(model : String) -> String {
   }
 }
 fn str_find(text : String, needle : String) -> Int32 {
-  let mut idx = -1
+  // The first hit: callers cut a host or a model name at the earliest separator.
   let mut i = 0
   while i + needle.length() <= text.length() {
     if text.unsafe_substring(start=i, end=i + needle.length()) == needle {
-      idx = i
+      return i
     }
     i = i + 1
   }
-  idx
+  -1
 }
 
 ///|
@@ -423,8 +422,8 @@ fn str_starts_with(text : String, prefix : String) -> Bool {
 pub fn takes_system(model : String) -> Bool {
   let name = claude_name(model).to_lower()
   let families : Array[String] = [
-    "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-sonnet-5-5", "claude-haiku-5-5"
-    "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-mythos"
+    "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-sonnet-5-5", "claude-haiku-5-5",
+    "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-mythos",
   ]
   for fam in families {
     if name.starts_with(fam) {

@@ -101,12 +101,16 @@ pub fn split_lines(text : String) -> Array[String] {
   let out : Array[String] = []
   let mut start = 0
   let mut i = 0
-  while i <= text.length() {
-    if i == text.length() || text.at(i) == 10 {
-      out.push(text.unsafe_substring(start=start, end=i).to_owned())
+  while i < text.length() {
+    if text.at(i) == 10 {
+      out.push(text.unsafe_substring(start=start, end=i))
       start = i + 1
     }
     i = i + 1
+  }
+  // A trailing newline ends the last line rather than starting an empty one.
+  if start < text.length() {
+    out.push(text.unsafe_substring(start=start, end=text.length()))
   }
   out
 }
@@ -142,19 +146,17 @@ pub fn text_of(content : Json?) -> String {
 ///|
 /// Split on the first occurrence of *sep*.
 pub fn split_once(text : String, sep : String) -> (String, String) {
-  let mut idx = -1
+  // The first separator: an SSE line keeps its colons inside the JSON payload.
   let mut i = 0
   while i + sep.length() <= text.length() {
     if text.unsafe_substring(start=i, end=i + sep.length()) == sep {
-      idx = i
+      let head = text.unsafe_substring(start=0, end=i)
+      let tail = text.unsafe_substring(start=i + sep.length(), end=text.length())
+      return (head, tail)
     }
     i = i + 1
   }
-  if idx < 0 {
-    (text, "")
-  } else {
-    (text.unsafe_substring(start=0, end=idx), text.unsafe_substring(start=idx + sep.length(), end=text.length()))
-  }
+  (text, "")
 }
 
 ///|
@@ -234,4 +236,10 @@ pub fn jarr(items : Array[Json]) -> Json {
 /// A JSON object value.
 pub fn jobj(m : Map[String, Json]) -> Json {
   Json::object(m)
+}
+
+///|
+/// A JSON array value from an array view (a slice of an array).
+pub fn jarrv(items : ArrayView[Json]) -> Json {
+  Json::array(items.to_array())
 }

@@ -317,7 +317,11 @@ pub fn Agent::journal(self : Agent, kind : String, fields : Json) -> Unit {
     ("turn", json_meta_turn(self)),
     ("kind", jstrv(kind)),
   ]
-  for k in json_keys(fields) {
+  let f = match fields {
+    Json::Object(m) => m
+    _ => Map([])
+  }
+  for k in map_keys(f) {
     rec.push((k, jgetv(fields, k)))
   }
   let path = self.log_dir + "/journal.jsonl"

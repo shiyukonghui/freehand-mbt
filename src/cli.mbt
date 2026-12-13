@@ -14,11 +14,13 @@ pub fn main_entry(argv_json : String) -> Int32 {
   mkdirp(session)
   let agent = Agent::new(session)
   match argv.get("task") {
-    Some(Json::String(task)) => {
-      write_text(session + "/task.md", task)
-      agent.run()
-    }
-    _ => agent.run()
+    Some(Json::String(task)) => write_text(session + "/task.md", task)
+    _ => ()
   }
+  // run() raises on a failed turn and returns an exit code; the shim owns the process status, so drop both.
+  let code = agent.run() catch {
+    _ => 1
+  }
+  ignore(code)
   0
 }
