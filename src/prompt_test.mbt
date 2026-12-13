@@ -8,6 +8,9 @@ async test "prompt: a session with no prompt.md gets FreeHand's prompt" {
   let written = read_text(dir + "/prompt.md")
   assert_eq(written, DEFAULT_PROMPT)
   assert_eq(written.contains("Your editable context is stored in"), true)
+  // A line break in the literal must not swallow the space before the next word.
+  assert_eq(written.contains("this conversation"), true)
+  assert_eq(written.contains("is decided"), true)
   // the placeholder stays in the file and is resolved only in what the model sees
   assert_eq(written.contains("{transcript_path}"), true)
   assert_eq(agent.prompt_of().contains(dir + "/transcript.json"), true)
