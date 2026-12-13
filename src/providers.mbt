@@ -74,7 +74,7 @@ fn join_lines(items : Array[String]) -> String {
 
 ///|
 /// Assemble a streamed Responses API call into the response object a non-streamed call returns.
-pub fn read_stream(lines : Array[String], agent : Agent) -> Json raise Error {
+pub async fn read_stream(lines : Array[String], agent : Agent) -> Json raise Error {
   let items : Array[(Int32, Json)] = []
   let mut final_resp = jnullv()
   for (event, data) in iter_sse(lines) {
@@ -169,7 +169,7 @@ pub fn check_json_reply(data : Json, complete : (Json) -> Bool) -> Json raise Er
     _ => raise StreamInterrupted("the API returned a non-object instead of a response object")
   }
   if !complete(data) {
-    raise StreamInterrupted("the API returned an unfinished response: " + data.stringify().unsafe_substring(start=0, end=500))
+    raise StreamInterrupted("the API returned an unfinished response: " + cut(data.stringify(), 500))
   }
   data
 }
@@ -233,7 +233,7 @@ pub fn response_timeout_default(cfg : Json) -> Double {
 
 ///|
 /// POST a JSON body; read a stream when one was asked for, else JSON.
-pub fn post(agent : Agent, url : String, headers : Json, body : Json, kind : String) -> Json raise Error {
+pub async fn post(agent : Agent, url : String, headers : Json, body : Json, kind : String) -> Json raise Error {
   let stream = want_stream(body, kind, agent)
   let res = http_post(url, headers.stringify(), body.stringify(), stream)
   match jget(res, "error") {

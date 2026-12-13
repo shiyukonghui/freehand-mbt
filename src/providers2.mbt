@@ -407,7 +407,7 @@ fn agent_kind_of(agent : Agent) -> String {
 }
 
 ///|
-pub fn responses_send(agent : Agent, token : String?, kind : String) -> Json raise Error {
+pub async fn responses_send(agent : Agent, token : String?, kind : String) -> Json raise Error {
   let cfg = agent.cfg_of()
   let body = responses_body(agent)
   let mut headers = obj([("Content-Type", jstrv("application/json"))])

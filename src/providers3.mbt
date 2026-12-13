@@ -755,7 +755,7 @@ fn data_fields(d : Json) -> Map[String, Json] {
 
 ///|
 /// Assemble a streamed Chat Completions call into the normalized response.
-pub fn chat_read_stream(lines : Array[String], agent : Agent) -> Json raise Error {
+pub async fn chat_read_stream(lines : Array[String], agent : Agent) -> Json raise Error {
   let mut content = ""
   let mut reasoning = ""
   let mut model : String? = None
@@ -1460,7 +1460,7 @@ fn merge_objects(a : Json, b : Json) -> Json {
 }
 
 ///|
-pub fn chat_send(agent : Agent, token : String?, kind : String) -> Json raise Error {
+pub async fn chat_send(agent : Agent, token : String?, kind : String) -> Json raise Error {
   let cfg = agent.cfg_of()
   match jget(cfg, "api_base") {
     Some(_) => ()

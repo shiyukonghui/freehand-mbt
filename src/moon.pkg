@@ -2,12 +2,14 @@ import {
   "moonbitlang/core/json",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/env",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/io",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/async/stdio",
+  "moonbitlang/core/async/http",
 }
 
-supported_targets = "js"
+supported_targets = "-all+native"
 
-pkgtype(kind: "foreign_library")
-
-options(
-  link: { "js": { "format": "cjs" } },
-)
+pkgtype(kind: "executable")

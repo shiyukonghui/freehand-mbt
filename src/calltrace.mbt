@@ -6,14 +6,23 @@ pub const HOLE : String = "<items>"
 ///|
 /// Where the trace of a run rooted at root goes: beside it, never inside.
 pub fn trace_dir(root : String) -> String {
-  parent_dir(root) + "." + base_name(root) + ".trace"
+  let parent = parent_dir(root)
+  let base = base_name(root)
+  let cut = if base.length() > 0 { base } else { "session" }
+  // A rooted parent would give ".C:\...", and an empty one a leading "./.".
+  if parent.length() == 0 {
+    "." + cut + ".trace"
+  } else {
+    parent + "/." + cut + ".trace"
+  }
 }
 
 fn parent_dir(path : String) -> String {
   let mut idx = -1
   let mut i = 0
   while i < path.length() {
-    if path.at(i) == 47 {
+    let c = path.at(i)
+    if c == 47 || c == 92 {
       idx = i
     }
     i = i + 1
@@ -28,7 +37,8 @@ fn base_name(path : String) -> String {
   let mut idx = -1
   let mut i = 0
   while i < path.length() {
-    if path.at(i) == 47 {
+    let c = path.at(i)
+    if c == 47 || c == 92 {
       idx = i
     }
     i = i + 1
@@ -129,7 +139,7 @@ pub struct Trace {
 }
 
 ///|
-pub fn Trace::new(directory : String) -> Trace {
+pub async fn Trace::new(directory : String) -> Trace {
   let t = {
     dir: directory,
     blobs_path: directory + "/blobs.jsonl",
@@ -195,7 +205,7 @@ fn str_array_of_opt(j : Json?) -> Array[String] {
 
 ///|
 /// Record a value once, keyed by the sha256 of its JSON; returns the hash.
-pub fn Trace::put(self : Trace, value : Json) -> String {
+pub async fn Trace::put(self : Trace, value : Json) -> String {
   let text = value.stringify()
   let h = sha256_hex(@utf8.encode(text))
   if !contains_str(self.seen, h) {
@@ -208,7 +218,7 @@ pub fn Trace::put(self : Trace, value : Json) -> String {
 
 ///|
 /// Record a request about to be sent; returns its number for response().
-pub fn Trace::request(
+pub async fn Trace::request(
   self : Trace,
   body : Json,
   key : String,
@@ -298,7 +308,7 @@ fn now_ts() -> Double {
 
 ///|
 /// Record the outcome of request n; extra carries status/error/usage/output hashes.
-pub fn Trace::response(self : Trace, n : Int32, ok : Bool, extra : Json) -> Unit {
+pub async fn Trace::response(self : Trace, n : Int32, ok : Bool, extra : Json) -> Unit {
   let fields : Array[(String, Json)] = [
     ("n", jnum(n.to_double())),
     ("kind", jstrv("response")),
@@ -312,7 +322,7 @@ pub fn Trace::response(self : Trace, n : Int32, ok : Bool, extra : Json) -> Unit
 
 ///|
 /// Something else about request n, e.g. a streamed reasoning summary.
-pub fn Trace::note(self : Trace, n : Int32?, kind : String, extra : Json) -> Unit {
+pub async fn Trace::note(self : Trace, n : Int32?, kind : String, extra : Json) -> Unit {
   let fields : Array[(String, Json)] = [
     ("ts", jnum(now_ts())),
     ("kind", jstrv(kind)),
@@ -363,7 +373,7 @@ fn merge_fields(base : Array[(String, Json)], extra : Json) -> Array[(String, Js
 
 ///|
 /// A context edit: the items before it and after it.
-pub fn Trace::edit(
+pub async fn Trace::edit(
   self : Trace,
   turn : Int32,
   when : String,

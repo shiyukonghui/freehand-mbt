@@ -552,7 +552,7 @@ fn starts_with_any(s : String, prefixes : Array[String]) -> Bool {
 
 ///|
 /// One Messages API call over plain HTTP.
-pub fn anthropic_send(agent : Agent, token : String?, kind : String) -> Json raise Error {
+pub async fn anthropic_send(agent : Agent, token : String?, kind : String) -> Json raise Error {
   let cfg = agent.cfg_of()
   match token {
     None => {

@@ -1,36 +1,24 @@
-///|
-/// The js backend reaches the OS only through globalThis.__fmb_host, which
-/// host/freehand-mbt.mjs installs for a real run. `moon test` loads the artifact
-/// directly, so the tests install an fs-backed host first. A MoonBit string
-/// literal holds no double quote and spans no lines, hence the one-liner.
-extern "js" fn install_test_host() -> Unit = "(() => {const f = require('node:fs'), d = require('node:path');globalThis.__fmb_host = {exists: (x) => f.existsSync(x),isDir: (x) => { try { return f.statSync(x).isDirectory() } catch { return false } },readText: (x) => { try { return f.readFileSync(x, 'utf8') } catch { return '' } },writeText: (x, c) => { try { f.mkdirSync(d.dirname(x), { recursive: true }); f.writeFileSync(x, c, 'utf8'); return true } catch { return false } },mkdirp: (x) => { try { f.mkdirSync(x, { recursive: true }); return true } catch { return false } },removeFile: (x) => { try { f.unlinkSync(x); return true } catch { return false } },listDir: (x) => { try { return JSON.stringify(f.readdirSync(x)) } catch { return '' } },readStdinLine: () => '0',writeStdout: (t) => process.stdout.write(t),writeStderr: (t) => process.stderr.write(t), exit: (c) => process.exit(c),envAll: () => JSON.stringify(process.env), nowMs: () => Date.now(),spawn: () => JSON.stringify({ code: -1, out: '', err: '', error: 'no spawn under moon test' }),httpPost: () => JSON.stringify({ status: 0, ok: false, body: '', events: [], headers: {}, error: 'no http under moon test' })}})"
-
-fn init {
-  install_test_host()
-}
-
-///|
 test "shellenv: defaults inherit all" {
   let env = "{\"A\":\"1\",\"B\":\"2\"}"
   assert_eq(filter_env(env, None), env)
 }
 
 ///|
-test "shellenv: core keeps only the core variables" {
+async test "shellenv: core keeps only the core variables" {
   let env = "{\"HOME\":\"/h\",\"PATH\":\"/p\",\"SECRET_KEY\":\"s\"}"
   let out = filter_env(env, Some("{\"inherit\":\"core\"}"))
   assert_eq(out, "{\"HOME\":\"/h\",\"PATH\":\"/p\"}")
 }
 
 ///|
-test "shellenv: default excludes drop KEY/SECRET/TOKEN" {
+async test "shellenv: default excludes drop KEY/SECRET/TOKEN" {
   let env = "{\"API_KEY\":\"k\",\"X\":\"1\"}"
   let out = filter_env(env, Some("{\"ignore_default_excludes\":false}"))
   assert_eq(out, "{\"X\":\"1\"}")
 }
 
 ///|
-test "shellenv: fnmatch globs match case-sensitively" {
+async test "shellenv: fnmatch globs match case-sensitively" {
   assert_eq(fnmatch_case("FOO_KEY", "*KEY*"), true)
   assert_eq(fnmatch_case("foo_key", "*KEY*"), false)
   assert_eq(fnmatch_case("a-b", "a-?"), true)
@@ -42,7 +30,7 @@ test "shellenv: fnmatch globs match case-sensitively" {
 }
 
 ///|
-test "shellenv: set overrides and include_only" {
+async test "shellenv: set overrides and include_only" {
   let env = "{\"A\":\"1\"}"
   let out = filter_env(env, Some("{\"set\":{\"A\":\"2\",\"B\":\"3\"}}"))
   assert_eq(out, "{\"A\":\"2\",\"B\":\"3\"}")
@@ -51,7 +39,7 @@ test "shellenv: set overrides and include_only" {
 }
 
 ///|
-test "progress: a silent model gets one reminder, then stops" {
+async test "progress: a silent model gets one reminder, then stops" {
   let clock : Ref[Double] = { val: 0.0 }
   let r = Reminder::new(fn() -> Double { clock.val })
   r.observe("working")
@@ -85,7 +73,7 @@ test "progress: a silent model gets one reminder, then stops" {
 }
 
 ///|
-test "progress: an update re-arms the silence budget" {
+async test "progress: an update re-arms the silence budget" {
   let clock : Ref[Double] = { val: 0.0 }
   let r = Reminder::new(fn() -> Double { clock.val })
   r.observe("")
@@ -97,7 +85,7 @@ test "progress: an update re-arms the silence budget" {
 }
 
 ///|
-test "compaction: validate accepts the defaults and rejects unknown keys" {
+async test "compaction: validate accepts the defaults and rejects unknown keys" {
   match validate(None) {
     Ok(_) => ()
     Err(_) => fail("None is valid")
@@ -117,7 +105,7 @@ test "compaction: validate accepts the defaults and rejects unknown keys" {
 }
 
 ///|
-test "compaction: threshold uses the window minus the reserve" {
+async test "compaction: threshold uses the window minus the reserve" {
   let resolved = settings(None, "openai-responses", "gpt-6-astra")
   match threshold(Some(100000), resolved) {
     Some(83616) => ()
@@ -130,14 +118,14 @@ test "compaction: threshold uses the window minus the reserve" {
 }
 
 ///|
-test "compaction: estimate scales characters and counts images" {
+async test "compaction: estimate scales characters and counts images" {
   assert_eq(estimate(jstrv("abc")), 1)
   assert_eq(estimate(jstrv("abcd")), 1)
   assert_eq(estimate(obj([("type", jstrv("input_image"))])), 1200)
 }
 
 ///|
-test "compaction: prepare keeps a whole recent tail" {
+async test "compaction: prepare keeps a whole recent tail" {
   let first = obj([("type", jstrv("message")), ("role", jstrv("user")), ("content", jarr([obj([("type", jstrv("input_text")), ("text", jstrv("the original request"))])]))])
   let asst = obj([("type", jstrv("message")), ("role", jstrv("assistant")), ("content", jarr([obj([("type", jstrv("output_text")), ("text", jstrv("a long reply"))])]))])
   let second = obj([("type", jstrv("message")), ("role", jstrv("user")), ("content", jarr([obj([("type", jstrv("input_text")), ("text", jstrv("another request"))])]))])
@@ -158,7 +146,7 @@ test "compaction: prepare keeps a whole recent tail" {
 }
 
 ///|
-test "compaction: prepare refuses when a tool call has no result" {
+async test "compaction: prepare refuses when a tool call has no result" {
   let call = obj([("type", jstrv("function_call")), ("call_id", jstrv("c1")), ("name", jstrv("bash")), ("arguments", jstrv("{}"))])
   let items = [obj([("type", jstrv("message")), ("role", jstrv("user")), ("content", jarr([obj([("type", jstrv("input_text")), ("text", jstrv("run it"))])]))]), call]
   match prepare(items, 100) {
@@ -168,7 +156,7 @@ test "compaction: prepare refuses when a tool call has no result" {
 }
 
 ///|
-test "calltrace: edit records removed and added hashes" {
+async test "calltrace: edit records removed and added hashes" {
   let dir = test_temp("trace-edit")
   let t = Trace::new(dir)
   let a = obj([("type", jstrv("message")), ("role", jstrv("user")), ("content", jarr([obj([("type", jstrv("input_text")), ("text", jstrv("one"))])]))])
@@ -193,7 +181,7 @@ test "calltrace: edit records removed and added hashes" {
 }
 
 ///|
-test "calltrace: a request line records keep and add" {
+async test "calltrace: a request line records keep and add" {
   let dir = test_temp("trace-req")
   let t = Trace::new(dir)
   let body = obj([("input", jarr([jstrv("a"), jstrv("b")]))])
@@ -225,32 +213,32 @@ fn test_temp(name : String) -> String {
 }
 
 ///|
-test "providers: chat target strips scheme and deployment" {
+async test "providers: chat target strips scheme and deployment" {
   let (host, raw, slug) = chat_target(Some(jstrv("https://openrouter.ai/api/v1")), Some(jstrv("gw-gpt-6-astra@team-a")))
   assert_eq(host, "openrouter.ai")
   assert_eq(slug, "gw-gpt-6-astra")
 }
 
 ///|
-test "providers: deployment maps gateway prefixes" {
+async test "providers: deployment maps gateway prefixes" {
   assert_eq(deployment("gw-gpt-6-astra", Some(obj([("gw-", jstrv("team-a"))]))), "gw/gpt-6-astra@team-a")
   assert_eq(deployment("gpt-6-astra", None), "gpt-6-astra")
 }
 
 ///|
-test "providers: claude_name finds the family inside a gateway name" {
+async test "providers: claude_name finds the family inside a gateway name" {
   assert_eq(claude_name("my-gateway-claude-opus-5-5"), "claude-opus-5-5")
   assert_eq(claude_name("gpt-6-astra"), "gpt-6-astra")
 }
 
 ///|
-test "providers: takes_system for the modern Claude families" {
+async test "providers: takes_system for the modern Claude families" {
   assert_eq(takes_system("claude-opus-5-5"), true)
   assert_eq(takes_system("claude-sonnet-4-5"), false)
 }
 
 ///|
-test "providers: responses digest extracts text and calls" {
+async test "providers: responses digest extracts text and calls" {
   let resp = obj([
     ("output", jarr([
       obj([("type", jstrv("message")), ("role", jstrv("assistant")), ("content", jarr([obj([("type", jstrv("output_text")), ("text", jstrv("hello"))])]))]),
@@ -265,7 +253,7 @@ test "providers: responses digest extracts text and calls" {
 }
 
 ///|
-test "providers: responses pair_calls fills missing outputs" {
+async test "providers: responses pair_calls fills missing outputs" {
   let call = obj([("type", jstrv("function_call")), ("call_id", jstrv("c1")), ("name", jstrv("bash")), ("arguments", jstrv("{}"))])
   let (items, added) = responses_pair_calls([call], "no result")
   assert_eq(added, 1)
@@ -277,7 +265,7 @@ test "providers: responses pair_calls fills missing outputs" {
 }
 
 ///|
-test "providers: chat stream assembles deltas and tool calls" {
+async test "providers: chat stream assembles deltas and tool calls" {
   let lines : Array[String] = [
     "data: {\"choices\":[{\"delta\":{\"content\":\"hel\"}}]}",
     "",
@@ -306,7 +294,7 @@ test "providers: chat stream assembles deltas and tool calls" {
 }
 
 ///|
-test "providers: anthropic digest and open_calls" {
+async test "providers: anthropic digest and open_calls" {
   let resp = obj([
     ("output", jarr([
       obj([("type", jstrv("text")), ("text", jstrv("hi"))]),
@@ -325,7 +313,7 @@ test "providers: anthropic digest and open_calls" {
 }
 
 ///|
-test "providers: anthropic cache points take the last request ends" {
+async test "providers: anthropic cache points take the last request ends" {
   let messages : Array[Json] = []
   for role in ["user", "assistant", "user", "assistant"] {
     messages.push(obj([("role", jstrv(role)), ("content", jarr([obj([("type", jstrv("text")), ("text", jstrv("x"))])]))]))
@@ -335,20 +323,20 @@ test "providers: anthropic cache points take the last request ends" {
 }
 
 ///|
-test "agents: base_model strips gateway and provider prefixes" {
+async test "agents: base_model strips gateway and provider prefixes" {
   assert_eq(base_model("gw-gpt-6-astra"), "gpt-6-astra")
   assert_eq(base_model("deepseek/deepseek-reasoner"), "deepseek-reasoner")
   assert_eq(base_model("claude-opus-5-5"), "claude-opus-5-5")
 }
 
 ///|
-test "agents: plan_signs only signs at OpenAI itself" {
+async test "agents: plan_signs only signs at OpenAI itself" {
   assert_eq(plan_signs(obj([("api_base", jstrv("https://api.openai.com/v1"))])), false)
   assert_eq(plan_signs(obj([("api_base", jstrv("https://litellm.internal/v1"))])), false)
 }
 
 ///|
-test "agents: estimate_tokens scales text and counts images" {
+async test "agents: estimate_tokens scales text and counts images" {
   let before = [obj([("type", jstrv("message")), ("role", jstrv("user")), ("content", jarr([obj([("type", jstrv("input_text")), ("text", jstrv("aaaaaaaaaa"))])]))])]
   let after = [obj([("type", jstrv("message")), ("role", jstrv("user")), ("content", jarr([obj([("type", jstrv("input_text")), ("text", jstrv("bbbbbbbbbb"))])]))])]
   let (t, _, _) = estimate_tokens(1000, before, after)
@@ -356,7 +344,7 @@ test "agents: estimate_tokens scales text and counts images" {
 }
 
 ///|
-test "auth: api_keys reads only saved string keys" {
+async test "auth: api_keys reads only saved string keys" {
   let dir = test_temp("auth-store")
   write_text(dir + "/auth.json", "{\"api_keys\": {\"OPENAI_API_KEY\": \"sk-x\", \"EMPTY\": \"\"}}")
   let store = Store::new(Some(dir))
@@ -366,7 +354,7 @@ test "auth: api_keys reads only saved string keys" {
 }
 
 ///|
-test "auth: has_login needs a refresh token and plan usage" {
+async test "auth: has_login needs a refresh token and plan usage" {
   let dir = test_temp("auth-login")
   write_text(dir + "/auth.json", "{\"active\": \"s1\", \"accounts\": {\"s1\": {\"refresh_token\": \"r\", \"plan_usage\": true}}}")
   let store = Store::new(Some(dir))

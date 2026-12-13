@@ -140,7 +140,7 @@ pub struct Agent {
 }
 
 ///|
-pub fn Agent::new(root : String) -> Agent {
+pub async fn Agent::new(root : String) -> Agent {
   let log_dir = root + "/log"
   let state_dir = root + "/.state"
   let out_dir = log_dir + "/outputs"
@@ -284,7 +284,7 @@ pub fn Agent::tools_json_items(self : Agent) -> Array[Json] {
 }
 
 ///|
-pub fn Agent::log(self : Agent, msg : String) -> Unit {
+pub async fn Agent::log(self : Agent, msg : String) -> Unit {
   let line = time_str() + " " + msg
   let harness_path = self.log_dir + "/harness.log"
   let cur = read_text(harness_path)
@@ -311,7 +311,7 @@ fn pad2(s : String) -> String {
 }
 
 ///|
-pub fn Agent::journal(self : Agent, kind : String, fields : Json) -> Unit {
+pub async fn Agent::journal(self : Agent, kind : String, fields : Json) -> Unit {
   let rec : Array[(String, Json)] = [
     ("ts", jnum(now_ts())),
     ("turn", json_meta_turn(self)),
@@ -374,7 +374,7 @@ fn join_str(items : Array[String], sep : String) -> String {
 }
 
 ///|
-pub fn Agent::load_config(self : Agent) -> Unit {
+pub async fn Agent::load_config(self : Agent) -> Unit {
   let p = self.h + "/config.json"
   let raw = read_text(p)
   if raw.length() == 0 {
@@ -421,7 +421,7 @@ pub fn Agent::load_config(self : Agent) -> Unit {
 }
 
 ///|
-pub fn Agent::load_prompt(self : Agent) -> Unit {
+pub async fn Agent::load_prompt(self : Agent) -> Unit {
   let p = self.h + "/prompt.md"
   let raw = read_text(p)
   if raw.length() == 0 {
@@ -436,7 +436,7 @@ pub fn Agent::load_prompt(self : Agent) -> Unit {
 }
 
 ///|
-pub fn Agent::repair_tool_pairs(self : Agent) -> Int32 {
+pub async fn Agent::repair_tool_pairs(self : Agent) -> Int32 {
   let (items, added) = prov_pair_calls(self, NO_RESULT)
   if added > 0 {
     self.items.val = items
@@ -448,7 +448,7 @@ pub fn Agent::repair_tool_pairs(self : Agent) -> Int32 {
 }
 
 ///|
-pub fn Agent::save_transcript(self : Agent, good : Bool) -> Unit {
+pub async fn Agent::save_transcript(self : Agent, good : Bool) -> Unit {
   let path = self.h + "/transcript.json"
   let raw = jarr(self.items.val).stringify() + "\n"
   write_text(path, raw)
@@ -462,7 +462,7 @@ pub fn Agent::save_transcript(self : Agent, good : Bool) -> Unit {
 }
 
 ///|
-pub fn Agent::load_transcript_if_edited(self : Agent, when : String) -> Unit {
+pub async fn Agent::load_transcript_if_edited(self : Agent, when : String) -> Unit {
   let p = self.h + "/transcript.json"
   let raw = read_text(p)
   if raw.length() == 0 {
@@ -621,7 +621,7 @@ fn jgetv(j : Json, key : String) -> Json {
 }
 
 ///|
-pub fn Agent::sync(self : Agent) -> Bool {
+pub async fn Agent::sync(self : Agent) -> Bool {
   let disk = read_json_opt(self.state_dir + "/meta.json")
   let theirs = match disk {
     Some(Json::Object(fields)) => match fields.get("transcript_sha") {
@@ -647,7 +647,7 @@ pub fn Agent::sync(self : Agent) -> Bool {
   }
 }
 
-fn read_json_opt(path : String) -> Json? {
+async fn read_json_opt(path : String) -> Json? {
   let raw = read_text(path)
   if raw.length() == 0 {
     None
@@ -660,7 +660,7 @@ fn read_json_opt(path : String) -> Json? {
 }
 
 ///|
-pub fn Agent::save_meta(self : Agent) -> Unit {
+pub async fn Agent::save_meta(self : Agent) -> Unit {
   let t0 = match self.meta.val {
     Json::Object(fields) => json_number_of(fields.get("t0"))
     _ => 0
@@ -670,7 +670,7 @@ pub fn Agent::save_meta(self : Agent) -> Unit {
 }
 
 ///|
-pub fn Agent::load_state(self : Agent) -> Bool {
+pub async fn Agent::load_state(self : Agent) -> Bool {
   match read_json_opt(self.state_dir + "/meta.json") {
     None => false
     Some(meta) => {
@@ -723,7 +723,7 @@ pub fn Agent::load_state(self : Agent) -> Bool {
   }
 }
 
-fn load_last_good(agent : Agent) -> Unit {
+async fn load_last_good(agent : Agent) -> Unit {
   let raw = read_text(agent.state_dir + "/transcript.last_good.json")
   if raw.length() == 0 {
     return
@@ -740,7 +740,7 @@ fn load_last_good(agent : Agent) -> Unit {
 
 ///|
 /// Account one model call: tokens, cost and the status line counters.
-pub fn Agent::account(self : Agent, resp : Json) -> Unit {
+pub async fn Agent::account(self : Agent, resp : Json) -> Unit {
   let usage = match resp {
     Json::Object(fields) => match fields.get("usage") {
       Some(Json::Object(u)) => u
@@ -857,7 +857,7 @@ pub fn Agent::account(self : Agent, resp : Json) -> Unit {
 
 ///|
 /// The secret for the next call and which credential it is.
-pub fn Agent::credentials(self : Agent, force_refresh : Bool) -> (String?, String) raise Error {
+pub async fn Agent::credentials(self : Agent, force_refresh : Bool) -> (String?, String) raise Error {
   let mode = match jget(self.cfg.val, "auth") {
     Some(Json::String(s)) => s
     _ => "auto"
@@ -885,7 +885,7 @@ pub fn Agent::credentials(self : Agent, force_refresh : Bool) -> (String?, Strin
 
 ///|
 /// Whether the ChatGPT sign-in signs this config calls.
-pub fn plan_signs(cfg : Json) -> Bool {
+pub async fn plan_signs(cfg : Json) -> Bool {
   match jget(cfg, "provider") {
     Some(Json::String(p)) => if p != RESPONSES { return false }
     _ => ()
@@ -940,7 +940,7 @@ pub fn Agent::retry_limit(self : Agent, key : String) -> Int32 {
 }
 
 ///|
-pub fn Agent::backoff(
+pub async fn Agent::backoff(
   self : Agent,
   wait : Double,
   reason : String,
@@ -967,12 +967,12 @@ pub fn Agent::backoff(
 }
 
 ///|
-pub fn Agent::sending(self : Agent, body : Json, key : String) -> Unit {
+pub async fn Agent::sending(self : Agent, body : Json, key : String) -> Unit {
   self.req.val = self.trace.request(body, key, json_turn_of(self), None)
 }
 
 ///|
-pub fn Agent::outcome(self : Agent, ok : Bool, extra : Json) -> Unit {
+pub async fn Agent::outcome(self : Agent, ok : Bool, extra : Json) -> Unit {
   match self.req.val {
     n if n >= 0 => self.trace.response(n, ok, extra)
     _ => ()

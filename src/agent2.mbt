@@ -13,7 +13,7 @@ pub enum Recovery {
 }
 
 ///|
-pub fn Agent::on_stream(self : Agent, kind : String, data : Json) -> Unit raise Error {
+pub async fn Agent::on_stream(self : Agent, kind : String, data : Json) -> Unit raise Error {
   self.check_cancel()
   if self.compacting.val {
     return
@@ -32,14 +32,21 @@ pub fn Agent::on_stream(self : Agent, kind : String, data : Json) -> Unit raise 
           n if n >= 0 => self.trace.note(Some(n), "summary", obj([("text", jstrv(self.summary.val))]))
           _ => ()
         }
-        self.pending_summaries.val.push(self.summary.val.unsafe_substring(start=0, end=20000))
+        self.pending_summaries.val.push(cut(self.summary.val, 20000))
         self.summary.val = ""
       }
     }
     _ => ()
   }
 }
-fn classify_http(agent : Agent, status : Int32, body : String, ra : Double?, kind : String, refreshed : Bool) -> Decision {
+async fn classify_http(
+  agent : Agent,
+  status : Int32,
+  body : String,
+  ra : Double?,
+  kind : String,
+  refreshed : Bool
+) -> Decision {
   let code = error_code(body)
   if status == 401 && (kind == "chatgpt" || kind == "google") && !refreshed {
     return RetryValue(0.0, "sign-in refresh")
@@ -73,9 +80,9 @@ fn retry_delay(attempt : Int32) -> Double {
 }
 
 ///|
-pub fn Agent::gave_up(self : Agent, status : Int32, body : String, code : String?) -> Error {
+pub async fn Agent::gave_up(self : Agent, status : Int32, body : String, code : String?) -> Error {
   let err = ModelError(status, body, code, self.retry_waited.val)
-  self.log("model call failed after retrying for " + self.retry_waited.val.to_string() + "s: " + body.unsafe_substring(start=0, end=200))
+  self.log("model call failed after retrying for " + self.retry_waited.val.to_string() + "s: " + cut(body, 200))
   err
 }
 
@@ -143,7 +150,7 @@ fn host_of(base : String) -> String {
 
 ///|
 /// One model call with all of its retries.
-pub fn Agent::call_model(self : Agent) -> Json raise Error {
+pub async fn Agent::call_model(self : Agent) -> Json raise Error {
   let limit = self.retry_limit("stream_max_retries")
   self.retry_waited.val  = 0.0
   let mut retries = 0
@@ -228,7 +235,7 @@ fn str_of_opt(code : String?) -> String {
 
 ///|
 /// An API error the turn loop can recover from, or a status/reason to finish with.
-pub fn classify_turn_error(self : Agent, status : Int32, body : String, code : String?) -> Recovery {
+pub async fn classify_turn_error(self : Agent, status : Int32, body : String, code : String?) -> Recovery {
   if status == 400 && ci_any(body, ["effort", "reasoning_effort"]) {
     return GiveUpValue("error", self.failure_text(status, error_detail(body)))
   }

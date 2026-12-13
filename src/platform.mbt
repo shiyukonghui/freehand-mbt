@@ -1,155 +1,117 @@
 ///|
-/// OS primitives for the js backend, reached through the Node host shim (host/freehand-mbt.mjs)
-/// on globalThis.__fmb_host. FFI stubs accept only String / Int / Bool / Double / Unit, so lists
-/// travel as JSON strings and binary as base64 (the moonbit-anything platform pattern).
-extern "js" fn host_exists(path : String) -> Bool = "__fmb_host" "exists"
+/// OS primitives for the native backend, built on moonbitlang/core/async.
+/// Every function that touches the outside world is async, and none of them
+/// raises: the agent loop treats a failed read as missing and a failed write as
+/// a no-op, so the async marker is the only thing that spreads through callers.
 
 ///|
-extern "js" fn host_is_dir(path : String) -> Bool = "__fmb_host" "isDir"
-
-///|
-extern "js" fn host_read_text(path : String) -> String = "__fmb_host" "readText"
-
-///|
-extern "js" fn host_write_text(path : String, content : String) -> Bool = "__fmb_host" "writeText"
-
-///|
-extern "js" fn host_mkdirp(path : String) -> Bool = "__fmb_host" "mkdirp"
-
-///|
-extern "js" fn host_remove_file(path : String) -> Bool = "__fmb_host" "removeFile"
-
-///|
-extern "js" fn host_list_dir(path : String) -> String = "__fmb_host" "listDir"
-
-///|
-extern "js" fn host_read_stdin_line() -> String = "__fmb_host" "readStdinLine"
-
-///|
-extern "js" fn host_write_stdout(text : String) -> Unit = "__fmb_host" "writeStdout"
-
-///|
-extern "js" fn host_write_stderr(text : String) -> Unit = "__fmb_host" "writeStderr"
-
-///|
-extern "js" fn host_exit(code : Int32) -> Unit = "__fmb_host" "exit"
-
-///|
-extern "js" fn host_env_all() -> String = "__fmb_host" "envAll"
-
-///|
-extern "js" fn host_now_ms() -> Double = "__fmb_host" "nowMs"
-
-///|
-/// Run a process to completion; args and env travel as JSON strings.
-/// Returns {"code":Int,"out":String,"err":String,"error":String?}.
-extern "js" fn host_spawn(
-  cmd : String,
-  args_json : String,
-  cwd : String,
-  stdin : String,
-  env_json : String
-) -> String = "__fmb_host" "spawn"
-
-///|
-/// POST a JSON body. stream=true returns the SSE events instead of the body.
-/// Returns {"status":Int,"ok":Bool,"body":String,"events":[[String,String]],"headers":{String:String},"error":String?}.
-extern "js" fn host_http_post(
-  url : String,
-  headers_json : String,
-  body_json : String,
-  stream : Bool
-) -> String = "__fmb_host" "httpPost"
-
-///|
-pub fn exists(path : String) -> Bool {
-  host_exists(path)
+pub async fn exists(path : String) -> Bool {
+  @fs.exists(path)
 }
 
 ///|
-pub fn is_dir(path : String) -> Bool {
-  host_is_dir(path)
+pub async fn is_dir(path : String) -> Bool {
+  if !@fs.exists(path) {
+    return false
+  }
+  @fs.kind(path) == @fs.FileKind::Directory catch {
+    _ => false
+  }
 }
 
 ///|
 /// File contents as text; "" when the file is missing or unreadable.
-pub fn read_text(path : String) -> String {
-  host_read_text(path)
+pub async fn read_text(path : String) -> String {
+  if !@fs.exists(path) {
+    return ""
+  }
+  @fs.read_text(path) catch {
+    _ => ""
+  }
 }
 
 ///|
-pub fn write_text(path : String, content : String) -> Unit {
-  let _ = host_write_text(path, content)
+/// Write text, creating the parent directory the way the js host shim did.
+pub async fn write_text(path : String, content : String) -> Unit {
+  let parent = parent_of(path)
+  if parent.length() > 0 {
+    mkdirp(parent)
+  }
+  @fs.write_text(path, content) catch {
+    _ => ()
+  }
 }
 
 ///|
-pub fn mkdirp(path : String) -> Unit {
-  let _ = host_mkdirp(path)
+pub async fn mkdirp(path : String) -> Unit {
+  if path.length() == 0 || @fs.exists(path) {
+    return
+  }
+  @fs.mkdir(path, recursive=true, allow_existing=true) catch {
+    _ => ()
+  }
 }
 
 ///|
-pub fn remove_file(path : String) -> Unit {
-  let _ = host_remove_file(path)
+pub async fn remove_file(path : String) -> Unit {
+  @fs.remove(path, allow_missing=true) catch {
+    _ => ()
+  }
 }
 
 ///|
 /// Entry names of a directory; empty when it is missing.
-pub fn list_dir(path : String) -> Array[String] {
-  let out : Array[String] = []
-  let raw = host_list_dir(path)
-  if raw.length() == 0 {
-    return out
+pub async fn list_dir(path : String) -> Array[String] {
+  if !@fs.exists(path) {
+    return []
   }
-  match parse(raw.to_string_view()) {
-    Some(Json::Array(items)) => {
-      for item in items {
-        match item {
-          Json::String(name)  => out.push(name)
-          _ => ()
-        }
-      }
-    }
-    _ => ()
+  @fs.readdir(path) catch {
+    _ => []
   }
-  out
 }
 
 ///|
 /// One line from stdin without its terminator; None at end of input.
-pub fn read_stdin_line() -> String? {
-  let raw = host_read_stdin_line()
-  if raw == "0" {
-    None
-  } else {
-    Some(raw.unsafe_substring(start=1, end=raw.length()))
+pub async fn read_stdin_line() -> String? {
+  @stdio.stdin.text.read_line(include_newline=false) catch {
+    _ => None
   }
 }
 
 ///|
-pub fn write_stdout(text : String) -> Unit {
-  host_write_stdout(text)
+pub async fn write_stdout(text : String) -> Unit {
+  @stdio.stdout.text.write_string(text) catch {
+    _ => ()
+  }
 }
 
 ///|
-pub fn write_stderr(text : String) -> Unit {
-  host_write_stderr(text)
+pub async fn write_stderr(text : String) -> Unit {
+  @stdio.stderr.text.write_string(text) catch {
+    _ => ()
+  }
 }
 
 ///|
 pub fn exit(code : Int32) -> Unit {
-  host_exit(code)
+  @env.exit(code)
 }
 
 ///|
 /// Milliseconds since the epoch (the clock the trace and meta timestamps use).
 pub fn now_ms() -> Double {
-  host_now_ms()
+  @env.now().to_double()
 }
 
 ///|
 /// The whole environment as a JSON object.
 pub fn env_all() -> String {
-  host_env_all()
+  let raw = @env.get_env_vars()
+  let out : Map[String, Json] = Map([])
+  for k in raw.keys() {
+    out[k] = jstrv(raw[k])
+  }
+  jobj(out).stringify()
 }
 
 ///|
@@ -166,72 +128,248 @@ pub fn SpawnResult::ok(self : SpawnResult) -> Bool {
 }
 
 ///|
-pub fn spawn(
+/// Run a command to completion and collect its output.
+pub async fn spawn(
   cmd : String,
   args : Array[String],
   cwd : String,
   stdin : String,
   env_json : String
 ) -> SpawnResult {
-  let raw = host_spawn(cmd, json_strings(args), cwd, stdin, env_json)
-  parse_spawn(raw)
+  let extra = env_of(env_json)
+  let input = if stdin.length() > 0 {
+    let (shared, writer) = @process.write_to_process()
+    @async.with_task_group <| tg => {
+      tg.spawn_bg(fn() -> Unit {
+        writer.text.write_string(stdin) catch {
+          _ => ()
+        }
+        writer.close()
+      })
+    }
+    @process.ProcessInput::Shared(shared)
+  } else {
+    @process.ProcessInput::Empty
+  }
+  run_collect(cmd, args, extra, input, cwd)
+}
+
+///|
+async fn run_collect(
+  cmd : String,
+  args : Array[String],
+  extra : Map[String, String],
+  input : @process.ProcessInput,
+  cwd : String
+) -> SpawnResult {
+  let res = if cwd.length() > 0 {
+    @process.run(
+      cmd,
+      args,
+      extra_env=extra,
+      inherit_env=true,
+      stdin=input,
+      stdout=@process.ProcessOutput::Collect,
+      stderr=@process.ProcessOutput::Collect,
+      cwd=cwd,
+      accepted_exit_code=fn(_c : Int32) -> Bool { true },
+    )
+  } else {
+    @process.run(
+      cmd,
+      args,
+      extra_env=extra,
+      inherit_env=true,
+      stdin=input,
+      stdout=@process.ProcessOutput::Collect,
+      stderr=@process.ProcessOutput::Collect,
+      accepted_exit_code=fn(_c : Int32) -> Bool { true },
+    )
+  }
+  let res = res catch {
+    e => return { code: -1, out: "", err: "", error: Some(e.to_string()), }
+  }
+  let out = res.stdout_text() catch {
+    _ => ""
+  }
+  let err = res.stderr_text() catch {
+    _ => ""
+  }
+  { code: res.exit_code, out, err, error: None, }
 }
 
 ///|
 /// Run with no working directory, input or environment overrides.
-pub fn spawn_simple(cmd : String, args : Array[String]) -> SpawnResult {
+pub async fn spawn_simple(cmd : String, args : Array[String]) -> SpawnResult {
   spawn(cmd, args, "", "", "{}")
 }
 
 ///|
-fn json_strings(items : Array[String]) -> String {
-  let arr : Array[Json] = []
-  for item in items {
-    arr.push(Json::Json(item))
-  }
-  Json::array(arr).stringify()
-}
-
-///|
-fn parse_spawn(raw : String) -> SpawnResult {
-  let mut code = -1
-  let mut out = ""
-  let mut err = ""
-  let mut error : String? = None
-  match parse(raw.to_string_view()) {
-    Some(j) => {
-      match jget(j, "code") {
-        Some(Json::Number(d, ..)) => code = d.to_int()
-        _ => ()
-      }
-      match jget(j, "out") {
-        Some(Json::String(s)) => out = s
-        _ => ()
-      }
-      match jget(j, "err") {
-        Some(Json::String(s)) => err = s
-        _ => ()
-      }
-      match jget(j, "error") {
-        Some(Json::String(s)) => error = Some(s)
-        _ => ()
-      }
-    }
-    None => error = Some("unparsable spawn result: " + raw)
-  }
-  { code, out, err, error, }
-}
-
-///|
-/// POST a JSON body; returns the parsed host result as JSON.
-pub fn http_post(
+/// POST a JSON body. stream=true reads the SSE events instead of the body.
+pub async fn http_post(
   url : String,
   headers_json : String,
   body_json : String,
   stream : Bool
 ) -> Json {
-  match parse(host_http_post(url, headers_json, body_json, stream).to_string_view()) {
-    Some(j) => j
-    None => obj([("error", jstrv("unparsable http result")), ("status", jnum(0.0)), ("ok", jboolv(false))])
+  let headers = headers_of(headers_json)
+  if stream {
+    let conn = @http.post_stream(url, headers=headers) catch {
+      e => return http_error(e.to_string())
+    }
+    let text = conn.text.read_all() catch {
+      _ => ""
+    }
+    conn.close()
+    return obj([
+      ("status", jnum(200.0)),
+      ("ok", jboolv(true)),
+      ("body", jstrv(text)),
+      ("events", jarr(collect_events(text))),
+      ("headers", jobj(Map([]))),
+      ("error", jnullv()),
+    ])
   }
+  let (header, body) = @http.post_text(url, body_json, headers=headers) catch {
+    e => return http_error(e.to_string())
+  }
+  let text = body.text() catch {
+    _ => ""
+  }
+  let status = header.code
+  obj([
+    ("status", jnum(status.to_double())),
+    ("ok", jboolv(status < 400)),
+    ("body", jstrv(text)),
+    ("events", jarr([])),
+    ("headers", headers_json_of(header)),
+    ("error", jnullv()),
+  ])
+}
+
+///|
+fn http_error(message : String) -> Json {
+  obj([
+    ("status", jnum(0.0)),
+    ("ok", jboolv(false)),
+    ("body", jstrv("")),
+    ("events", jarr([])),
+    ("headers", jobj(Map([]))),
+    ("error", jstrv(message)),
+  ])
+}
+
+///|
+fn headers_json_of(header : @http.ResponseHeader) -> Json {
+  let out : Map[String, Json] = Map([])
+  let raw = header.headers
+  for k in raw.keys() {
+    out[k.to_string()] = jstrv(raw[k])
+  }
+  jobj(out)
+}
+
+///|
+fn headers_of(headers_json : String) -> Map[@http.CaseInsensitiveString, String] {
+  let out : Map[@http.CaseInsensitiveString, String] = Map([])
+  match parse(headers_json.to_string_view()) {
+    Some(Json::Object(fields)) =>
+      for k in map_keys(fields) {
+        match fields.get(k) {
+          Some(Json::String(v)) => out[@http.CaseInsensitiveString(k)] = v
+          _ => ()
+        }
+      }
+    _ => ()
+  }
+  out
+}
+
+///|
+fn env_of(env_json : String) -> Map[String, String] {
+  let out : Map[String, String] = Map([])
+  match parse(env_json.to_string_view()) {
+    Some(Json::Object(fields)) =>
+      for k in map_keys(fields) {
+        match fields.get(k) {
+          Some(Json::String(v)) => out[k] = v
+          _ => ()
+        }
+      }
+    _ => ()
+  }
+  out
+}
+
+///|
+/// Split raw SSE text into (event, data) pairs, the shape providers.post expects.
+fn collect_events(text : String) -> Array[Json] {
+  let events : Array[Json] = []
+  let data : Array[String] = []
+  let mut name = ""
+  for line in split_lines(text) {
+    let l = if line.length() > 0 && line.at(line.length() - 1) == 13 {
+      line.unsafe_substring(start=0, end=line.length() - 1)
+    } else {
+      line
+    }
+    if l.length() == 0 {
+      if data.length() > 0 {
+        events.push(jarr([jstrv(name), jstrv(join_sse_data(data))]))
+        name = ""
+        data.clear()
+      }
+      continue
+    }
+    if l.at(0) == 58 {
+      continue
+    }
+    let (field, rest) = split_once(l, ":")
+    let value = if rest.length() > 0 && rest.at(0) == 32 {
+      rest.unsafe_substring(start=1, end=rest.length())
+    } else {
+      rest
+    }
+    if field == "event" {
+      name = value
+    } else if field == "data" {
+      data.push(value)
+    }
+  }
+  if data.length() > 0 {
+    events.push(jarr([jstrv(name), jstrv(join_sse_data(data))]))
+  }
+  events
+}
+
+///|
+fn join_sse_data(items : Array[String]) -> String {
+  let mut out = ""
+  let mut first = true
+  for item in items {
+    if !first {
+      out = out + "\n"
+    }
+    out = out + item
+    first = false
+  }
+  out
+}
+
+///|
+/// The directory part of a path, "" when it has none.
+fn parent_of(path : String) -> String {
+  let mut idx = -1
+  let mut i = 0
+  while i < path.length() {
+    let c = path.at(i)
+    if c == 47 || c == 92 {
+      idx = i
+    }
+    i = i + 1
+  }
+  if idx <= 0 {
+    return ""
+  }
+  path.unsafe_substring(start=0, end=idx)
 }

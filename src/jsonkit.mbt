@@ -97,6 +97,16 @@ pub fn ci_any(text : String, words : Array[String]) -> Bool {
 }
 
 ///|
+/// The first n characters; unsafe_substring would abort on a shorter string.
+pub fn cut(text : String, n : Int32) -> String {
+  if text.length() <= n {
+    text
+  } else {
+    text.unsafe_substring(start=0, end=n)
+  }
+}
+
+///|
 pub fn split_lines(text : String) -> Array[String] {
   let out : Array[String] = []
   let mut start = 0

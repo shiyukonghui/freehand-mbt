@@ -100,7 +100,7 @@ pub fn prov_strip_reasoning(agent : Agent) -> (Array[Json], Int32) {
 }
 
 ///|
-pub fn prov_send(agent : Agent, token : String?, kind : String) -> Json {
+pub async fn prov_send(agent : Agent, token : String?, kind : String) -> Json {
   // The senders raise on transport failures and the agent loop reports those, so a failure degrades to a null step.
   send_inner(agent, token, kind) catch {
     _ => jnullv()
@@ -108,7 +108,7 @@ pub fn prov_send(agent : Agent, token : String?, kind : String) -> Json {
 }
 
 ///|
-fn send_inner(agent : Agent, token : String?, kind : String) -> Json raise Error {
+async fn send_inner(agent : Agent, token : String?, kind : String) -> Json raise Error {
   match agent.provider.val {
     Responses => responses_send(agent, token, kind)
     Chat => chat_send(agent, token, kind)
@@ -168,7 +168,7 @@ pub fn key_env(cfg : Json, p : Provider) -> String? {
 
 ///|
 /// The key named *env_name*: from the environment, else the one saved under that name.
-pub fn api_key(env_name : String?) -> String? {
+pub async fn api_key(env_name : String?) -> String? {
   match env_name {
     Some(name) => {
       if name.length() == 0 {
@@ -185,7 +185,7 @@ pub fn api_key(env_name : String?) -> String? {
 }
 
 ///|
-fn saved_api_key(name : String) -> String? {
+async fn saved_api_key(name : String) -> String? {
   match Store::new(None).home_key(name) {
     Some(s) => Some(s)
     None => None

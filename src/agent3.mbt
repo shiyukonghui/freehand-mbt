@@ -9,7 +9,7 @@ pub fn invalid_arguments(name : String, args : Json) -> String? {
 
 ///|
 /// Call the model and run its tools until the turn ends; returns (status, reply).
-pub fn Agent::run_turn(self : Agent) -> (String, String) raise Error {
+pub async fn Agent::run_turn(self : Agent) -> (String, String) raise Error {
   let max_turns = match jget(self.cfg.val, "max_turns") {
     Some(Json::Number(d, ..)) => d.to_int()
     _ => 1000000000
@@ -103,7 +103,7 @@ fn describe_error(e : Error) -> String {
 
 ///|
 /// One bash command: run it, capture the output, truncate in the middle when it is too long.
-pub fn Agent::tool_bash(self : Agent, args : Json, k : Int32) -> String raise Error {
+pub async fn Agent::tool_bash(self : Agent, args : Json, k : Int32) -> String raise Error {
   let cmd = match args {
     Json::Object(fields) => match fields.get("command") {
       Some(Json::String(s)) => s
@@ -224,7 +224,7 @@ fn comma(v : Int32) -> String {
 
 ///|
 /// Headless: work on task.md until the model replies without a tool call or a stop condition is reached.
-pub fn Agent::run(self : Agent) -> Int32 raise Error {
+pub async fn Agent::run(self : Agent) -> Int32 raise Error {
   let resumed = self.start()
   if !resumed {
     let task_path = self.h + "/task.md"
@@ -248,7 +248,7 @@ pub fn Agent::run(self : Agent) -> Int32 raise Error {
 }
 
 ///|
-pub fn Agent::start(self : Agent) -> Bool {
+pub async fn Agent::start(self : Agent) -> Bool {
   let resumed = self.load_state()
   self.state_loaded.val  = true
   self.load_config()
@@ -261,13 +261,13 @@ pub fn Agent::start(self : Agent) -> Bool {
 }
 
 ///|
-pub fn Agent::finish(self : Agent, status : String, summary : String) -> Unit {
+pub async fn Agent::finish(self : Agent, status : String, summary : String) -> Unit {
   meta_set(self, "status", jstrv(status))
-  meta_set(self, "finish_summary", jstrv(summary.unsafe_substring(start=0, end=2000)))
+  meta_set(self, "finish_summary", jstrv(cut(summary, 2000)))
   write_text(self.log_dir + "/result.md", "# " + status + "\n\n" + summary + "\n")
   self.journal("finish", obj([
     ("status", jstrv(status)),
-    ("summary", jstrv(summary.unsafe_substring(start=0, end=2000))),
+    ("summary", jstrv(cut(summary, 2000))),
   ]))
   self.save_transcript(true)
   self.save_meta()

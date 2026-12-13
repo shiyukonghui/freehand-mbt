@@ -44,7 +44,7 @@ fn user_home() -> String {
 }
 
 ///|
-pub fn Store::new(root : String?) -> Store {
+pub async fn Store::new(root : String?) -> Store {
   match root {
     Some(r) => { root: r, path: r + "/auth.json" }
     None => {
@@ -56,7 +56,7 @@ pub fn Store::new(root : String?) -> Store {
 }
 
 ///|
-pub fn Store::load(self : Store) -> Json {
+pub async fn Store::load(self : Store) -> Json {
   match read_text(self.path) {
     text => match parse(text.to_string_view()) {
       Some(Json::Object(fields)) => {
@@ -79,12 +79,12 @@ pub fn Store::load(self : Store) -> Json {
 }
 
 ///|
-pub fn Store::save(self : Store, data : Json) -> Unit {
+pub async fn Store::save(self : Store, data : Json) -> Unit {
   write_text(self.path, data.stringify() + "\n")
 }
 
 ///|
-pub fn Store::active(self : Store) -> Json? {
+pub async fn Store::active(self : Store) -> Json? {
   let data = self.load()
   let active = match data {
     Json::Object(fields) => match fields.get("active") {
@@ -106,7 +106,7 @@ pub fn Store::active(self : Store) -> Json? {
 }
 
 ///|
-pub fn Store::has_login(self : Store) -> Bool {
+pub async fn Store::has_login(self : Store) -> Bool {
   match self.active() {
     Some(acct) => {
       let has_refresh = match acct {
@@ -131,7 +131,7 @@ pub fn Store::has_login(self : Store) -> Bool {
 
 ///|
 /// API keys saved with freehand login <provider>, each under the env var name it stands in for.
-pub fn Store::api_keys(self : Store) -> Map[String, String] {
+pub async fn Store::api_keys(self : Store) -> Map[String, String] {
   let out : Map[String, String] = Map([])
   match self.load() {
     Json::Object(fields) => match fields.get("api_keys") {
@@ -156,7 +156,7 @@ pub fn Store::api_keys(self : Store) -> Map[String, String] {
 
 ///|
 /// The key saved under name.
-pub fn Store::home_key(self : Store, name : String) -> String? {
+pub async fn Store::home_key(self : Store, name : String) -> String? {
   match self.api_keys().get(name) {
     Some(s) => Some(s)
     None => None
@@ -165,7 +165,7 @@ pub fn Store::home_key(self : Store, name : String) -> String? {
 
 ///|
 /// A valid access token for the active account, refreshing it when it is near expiry.
-pub fn Store::access_token(self : Store, force_refresh : Bool) -> Result[String, Error] {
+pub async fn Store::access_token(self : Store, force_refresh : Bool) -> Result[String, Error] {
   match self.active() {
     None => Err(NeedLogin("not signed in with ChatGPT; run \"freehand login\""))
     Some(acct) => {
@@ -266,7 +266,7 @@ pub fn Store::access_token(self : Store, force_refresh : Bool) -> Result[String,
 
 ///|
 /// POST an x-www-form-urlencoded body; the JSON response, or None on an error status.
-fn post_form(url : String, fields : Json) -> Json? {
+async fn post_form(url : String, fields : Json) -> Json? {
   let mut body = ""
   let keys : Array[String] = map_keys(as_map(fields))
   let mut i = 0
