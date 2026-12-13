@@ -599,3 +599,23 @@ async test "gate: a signature from another key is refused" {
     Err(e) => fail("wrong refusal: " + e.to_string())
   }
 }
+///|
+/// A number in the agent's meta, or -1 when it is missing.
+fn meta_num(agent : Agent, key : String) -> Int {
+  match jget(agent.meta_of(), key) {
+    Some(Json::Number(d, ..)) => d.to_int()
+    _ => -1
+  }
+}
+
+///|
+async test "turn: a bash call moves bash_calls with tool_calls" {
+  let agent = Agent::new(test_temp("bash-calls"))
+  assert_eq(meta_num(agent, "bash_calls"), 0)
+  agent.count_tool_call("bash")
+  assert_eq(meta_num(agent, "bash_calls"), 1)
+  assert_eq(meta_num(agent, "tool_calls"), 1)
+  agent.count_tool_call("edit")
+  assert_eq(meta_num(agent, "bash_calls"), 1)
+  assert_eq(meta_num(agent, "tool_calls"), 2)
+}

@@ -8,6 +8,15 @@ pub fn invalid_arguments(name : String, args : Json) -> String? {
 }
 
 ///|
+/// Record one finished tool call; a bash call also moves bash_calls.
+pub fn Agent::count_tool_call(self : Agent, name : String) -> Unit {
+  meta_set(self, "tool_calls", jnumi(json_number_of(jget(self.meta.val, "tool_calls")) + 1))
+  if name == "bash" {
+    meta_set(self, "bash_calls", jnumi(json_number_of(jget(self.meta.val, "bash_calls")) + 1))
+  }
+}
+
+///|
 /// Call the model and run its tools until the turn ends; returns (status, reply).
 pub async fn Agent::run_turn(self : Agent) -> (String, String) raise Error {
   let max_turns = match jget(self.cfg.val, "max_turns") {
@@ -68,7 +77,7 @@ pub async fn Agent::run_turn(self : Agent) -> (String, String) raise Error {
           }
         }
       }
-      meta_set(self, "tool_calls", jnumi(json_number_of(jget(self.meta.val, "tool_calls")) + 1))
+      self.count_tool_call(name)
       self.journal("tool_call", obj([
         ("tool", jstrv(name)),
         ("args", jstrv(args_text)),
