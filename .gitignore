@@ -1,0 +1,23 @@
+# Build output. _build/.moon_db and .moon-lock are tracked, so only the artifacts are ignored.
+_build/*/
+!_build/.moon_db
+!_build/.moon-lock
+
+# Session state and traces from local runs
+session/
+session-*/
+.*.trace/
+...trace/
+log/
+.state/
+config.json
+prompt.md
+task.md
+transcript.json
+
+# Scratch scripts and probes used while porting
+_*.py
+_*.cjs
+_*.mjs
+_*.log
+_*.txt

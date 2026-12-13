@@ -20,30 +20,44 @@ is the whole port.
   - `calltrace.mbt` — the lossless request/response trace (calltrace.py)
   - `progress.mbt` — silence reminders (progress.py)
   - `auth.mbt` — credential store, refresh, api keys (auth.py)
-  - `platform.mbt`, `proc` style spawn + HTTP helpers behind FFI
+  - `platform.mbt` — every OS primitive: fs, process, stdio, http, clock
+    and environment, all `async` on `moonbitlang/core/async`
   - `sha256.mbt` — SHA-256 (the toolchain ships no hash module)
-  - `cli.mbt` — entry point: argv.json {"session", "task"}
-- `host/freehand-mbt.mjs` — the Node host shim: OS + HTTP primitives
-  on `globalThis.__fmb_host`, same pattern as moonbit-anything
-- `moon.mod` / `src/moon.pkg` — js target, foreign_library, CJS link
+  - `cli.mbt` — `async fn main`: --session / --task, then the turn loop
+- `moon.mod` / `src/moon.pkg` — native target, executable, no host shim
 
-## Run
+## Build and run
+
+The toolchain is MoonBit with the `async` core library plus a C compiler
+(`clang` on Windows, `cc` elsewhere); nothing else is needed at runtime.
 
 ```sh
-moon build
-node host/freehand-mbt.mjs --session /tmp/sess --task "fix the bug"
+moon build --target native
+./_build/native/debug/build/freehand-mbt --session ./session --task "fix the bug"
 ```
 
-The session directory holds `prompt.md`, `config.json`, `transcript.json`,
-`.state/meta.json` and `log/journal.jsonl`, mirroring the Python
-runtime's layout. Credentials come from the original `freehand login`
-(auth.json is shared); an API key via `api_key_env` works too.
+On Windows the artifact is `freehand-mbt.exe`. Flags are `--name value`
+pairs; `--session` defaults to `.` and `--task` is written to `task.md`
+before the run.
+
+The session directory holds `prompt.md`, `config.json`, `task.md`,
+`transcript.json`, `.state/meta.json` and `log/journal.jsonl`, mirroring
+the Python runtime's layout. Delete `.state/meta.json` to force a fresh
+run instead of a resume. Credentials come from the original
+`freehand login` (auth.json is shared); an API key named by
+`api_key_env` works too, and only the variable name goes in config.json.
+
+## Test
+
+```sh
+moon test --target native
+```
+
+The tests are offline: nothing calls a real model API.
 
 ## Status
 
-Written and structured end to end; the build passes for the loop,
-providers, shellenv, compaction, calltrace, progress, platform and cli
-modules. `auth.mbt` and `anthropic.mbt` needed the MoonBit type system's
-Json/Map conversions hand-checked against the compiler; a final polish
-pass on those two files is the remaining work before `moon build` is
-green and `moon test` (see `src/cli_test.mbt`) can run.
+Native backend, end to end: `moon build --target native` is clean and
+`moon test --target native` passes (see `src/cli_test.mbt`). Verified
+against a live Responses API for both a plain reply and a bash tool call.
+The js target and the Node host shim are gone.
