@@ -1,7 +1,5 @@
-# Build output. _build/.moon_db and .moon-lock are tracked, so only the artifacts are ignored.
-_build/*/
-!_build/.moon_db
-!_build/.moon-lock
+# Build output: everything under _build is generated, including the moon cache and lock.
+_build/
 
 # Session state and traces from local runs
 session/
