@@ -212,7 +212,7 @@ pub async fn http_post(
   body_json : String,
   stream : Bool
 ) -> Json {
-  let headers = headers_of(headers_json)
+  let headers = request_headers(headers_json)
   if stream {
     let conn = @http.post_stream(url, headers=headers) catch {
       e => return http_error(e.to_string())
@@ -270,6 +270,20 @@ fn headers_json_of(header : @http.ResponseHeader) -> Json {
     out[k.to_string()] = jstrv(raw[k])
   }
   jobj(out)
+}
+
+///|
+/// The request headers, with the identity encoding pinned unless the caller chose one.
+/// core asks for "gzip,identity" and decompresses only when it added the header itself, but a
+/// proxy in between may answer gzip to a request core believes is plain, and the body then parses
+/// as an empty reply rather than an error.
+pub fn request_headers(headers_json : String) -> Map[@http.CaseInsensitiveString, String] {
+  let out = headers_of(headers_json)
+  let chosen = out.get(@http.CaseInsensitiveString("Accept-Encoding"))
+  if chosen is None {
+    out[@http.CaseInsensitiveString("Accept-Encoding")] = "identity"
+  }
+  out
 }
 
 ///|
