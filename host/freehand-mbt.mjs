@@ -93,57 +93,38 @@ function spawnHost(cmd, argsJson, cwd, stdin, envJson) {
 async function nothing() {}
 
 function httpPostSync(url, headersJson, bodyJson, stream) {
-  // Called from MoonBit synchronously; we use a child node process to keep
-  // this shim dependency-free and synchronous.
-  const script = [
-    'import https from "node:https"',
-    'import http from "node:http"',
-    'const url = new URL(process.argv[1])',
-    'const headers = JSON.parse(process.argv[2] || "{}")',
-    'const body = Buffer.from(process.argv[3] || "", "utf8")',
-    'const stream = process.argv[4] === "true"',
-    'const lib = url.protocol === "https:" ? https : http',
-    'const req = lib.request(url, { method: "POST", headers, agent: false }, (res) => {',
-    '  const chunks = []',
-    '  res.on("data", (c) => chunks.push(c))',
-    '  res.on("end", () => {',
-    '    const buf = Buffer.concat(chunks)',
-    '    const text = buf.toString("utf8")',
-    '    if (stream) {',
-    '      const events = []',
-    '      let event = null',
-    '      let data = []',
-    '      const flush = () => { if (data.length) { events.push(JSON.stringify([event, data.join("\n")])); event = null; data = [] } }',
-    '      for (const line of text.split("\n")) {',
-    '        const l = line.replace(/\r$/, "")',
-    '        if (!l) { flush(); continue }',
-    '        if (l.startsWith(":")) continue',
-    '        const i = l.indexOf(":")',
-    '        const field = i < 0 ? l : l.slice(0, i)',
-    '        let value = i < 0 ? "" : l.slice(i + 1)',
-    '        if (value.startsWith(" ")) value = value.slice(1)',
-    '        if (field === "event") event = value',
-    '        else if (field === "data") data.push(value)',
-    '      }',
-    '      flush()',
-    '      process.stdout.write(JSON.stringify({ status: res.statusCode, ok: res.statusCode < 400, body: text, events, headers: JSON.stringify(res.headers), error: null }))',
-    '    } else {',
-    '      process.stdout.write(JSON.stringify({ status: res.statusCode, ok: res.statusCode < 400, body: text, events: [], headers: JSON.stringify(res.headers), error: null }))',
-    '    }',
-    '  })',
-    '  req.on("error", (e) => { process.stdout.write(JSON.stringify({ status: 0, ok: false, body: "", events: [], headers: "{}", error: String(e.code || e.message || e) })) })',
-    '  req.end(body)',
-    '})',
-  ].join('\n')
-  const r = spawnSync(process.execPath, ['-e', script, url, headersJson || '{}', bodyJson || '', String(!!stream)], {
-    encoding: 'utf8',
-    maxBuffer: 512 * 1024 * 1024,
-    env: process.env,
-  })
-  if (r.error) return JSON.stringify({ status: 0, ok: false, body: '', events: [], headers: '{}', error: String(r.error.message || r.error) })
-  return r.stdout || ''
+  httpSeq += 1
+  const dir = path.join(ROOT, '_http_' + process.pid + '-' + httpSeq)
+  const headersPath = path.join(dir, 'headers.json')
+  const bodyPath = path.join(dir, 'body.txt')
+  const outPath = path.join(dir, 'out.json')
+  const child = path.join(here, 'http-request.mjs')
+  const empty = JSON.stringify({ status: 0, ok: false, body: '', events: [], headers: '{}',
+    error: 'the http child produced no reply' })
+  try {
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(headersPath, headersJson || '{}')
+    fs.writeFileSync(bodyPath, bodyJson || '')
+  } catch (e) {
+    return JSON.stringify({ status: 0, ok: false, body: '', events: [], headers: '{}',
+      error: 'cannot write the http request: ' + String((e && e.message) || e) })
+  }
+  const r = spawnSync(process.execPath, [child, url, headersPath, bodyPath, outPath,
+    String(!!stream)], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: process.env })
+  let out = empty
+  try {
+    out = fs.readFileSync(outPath, 'utf8')
+  } catch {
+    out = JSON.stringify({ status: 0, ok: false, body: '', events: [], headers: '{}',
+      error: r.error ? String(r.error.message || r.error)
+        : 'the http child gave no reply: ' + String(r.stderr || '').slice(0, 300) })
+  }
+  try {
+    fs.rmSync(dir, { recursive: true, force: true })
+  } catch {
+  }
+  return out
 }
-
 // ---- primitives ---------------------------------------------------------------
 globalThis.__fmb_host = {
   exists: (p) => fs.existsSync(p),
