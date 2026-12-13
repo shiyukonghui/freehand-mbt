@@ -22,3 +22,7 @@ _*.cjs
 _*.mjs
 _*.log
 _*.txt
+_*.sh
+
+# Downloaded toolchains and unpacked trees (OpenShell, moon) used for Linux builds
+_osw/

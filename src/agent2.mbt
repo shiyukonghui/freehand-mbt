@@ -238,13 +238,24 @@ pub async fn Agent::call_model(self : Agent) -> Json raise Error {
           RetryValue(retry_delay(retries), msg)
         }
       }
-      e => raise e
+      // An error the recovery rules do not cover still has to leave its reason behind, else the turn ends
+      // with no trace frame and no log line saying what went wrong.
+      e => {
+        let reason = describe_error(e)
+        self.log("model call failed (" + reason + ")")
+        self.outcome(false, gave_up_extra(retries, status_of(e), reason))
+        raise e
+      }
     }
     match step {
       OkValue(out) => {
         self.account(out)
         // The reply is in: record what came back before the turn loop moves on.
-        self.outcome(true, obj([("status", jnum(200.0)), ("usage", usage_of(out))]))
+        // A 200 can still carry an empty reply; the truncated body makes that visible in the trace.
+        self.outcome(
+          true,
+          obj([("status", jnum(200.0)), ("usage", usage_of(out)), ("body", jstrv(cut(out.stringify(), 400)))]),
+        )
         self.edited_pending.val  = false
         return out
       }

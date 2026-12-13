@@ -100,11 +100,10 @@ pub fn prov_strip_reasoning(agent : Agent) -> (Array[Json], Int32) {
 }
 
 ///|
-pub async fn prov_send(agent : Agent, token : String?, kind : String) -> Json {
-  // The senders raise on transport failures and the agent loop reports those, so a failure degrades to a null step.
-  send_inner(agent, token, kind) catch {
-    _ => jnullv()
-  }
+pub async fn prov_send(agent : Agent, token : String?, kind : String) -> Json raise Error {
+  // Swallowing the senders' HttpError/StreamFailure here turned a real failure into a Json::Null reply that the
+  // turn loop counted as a 200 answer, so the reason never reached harness.log or the response frame; raise instead.
+  send_inner(agent, token, kind)
 }
 
 ///|
