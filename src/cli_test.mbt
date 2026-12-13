@@ -695,3 +695,39 @@ async test "status line: the meta counts are printed as they are" {
   // A zero cost is unknown, not a price, so no currency is shown at all.
   assert_eq(line.contains("$"), false)
 }
+///|
+async test "fhsp: result envelopes carry kind/status and stay on one line" {
+  let meta = obj([
+    ("turn", jnum(2.0)),
+    ("model_calls", jnum(2.0)),
+    ("input_tokens", jnum(722.0)),
+    ("cached_tokens", jnum(0.0)),
+    ("output_tokens", jnum(22.0)),
+    ("status", jstrv("done")),
+    ("finish_summary", jstrv("all done")),
+  ])
+  for status in ["done", "error"] {
+    let line = result_line(meta, "t_test", status, now_ms() - 812.0)
+    assert_eq(line.contains("\n"), false)
+    assert_eq(split_lines(line).length(), 1)
+    match parse(line.to_string_view()) {
+      Some(Json::Object(fields)) => {
+        assert_eq(jint(fields.get("v")), Some(1))
+        assert_eq(jstr(fields.get("kind")), Some("result"))
+        assert_eq(jstr(fields.get("id")), Some("t_test"))
+        assert_eq(jstr(fields.get("status")), Some(status))
+      }
+      _ => fail("a result envelope must be one JSON object")
+    }
+  }
+  let rejected = rejected_line("t_test", "internal_error", "no terminal result")
+  assert_eq(rejected.contains("\n"), false)
+  match parse(rejected.to_string_view()) {
+    Some(Json::Object(fields)) => {
+      assert_eq(jint(fields.get("v")), Some(1))
+      assert_eq(jstr(fields.get("kind")), Some("rejected"))
+      assert_eq(jstr(fields.get("reason")), Some("internal_error"))
+    }
+    _ => fail("a rejected envelope must be one JSON object")
+  }
+}
