@@ -362,3 +362,119 @@ async test "auth: has_login needs a refresh token and plan usage" {
   write_text(dir + "/auth.json", "{\"active\": \"s1\", \"accounts\": {\"s1\": {\"refresh_token\": \"r\", \"plan_usage\": false}}}")
   assert_eq(Store::new(Some(dir)).has_login(), false)
 }
+
+///|
+/// A fixed seed keeps these tests deterministic; the key pair is derived, never stored.
+fn gate_seed() -> Bytes {
+  @mooncry.hex_to_bytes(
+    "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  )
+}
+
+///|
+fn gate_public_hex() -> String {
+  @mooncry.bytes_to_hex(@mooncry.ed25519_public_key(gate_seed()))
+}
+
+///|
+fn gate_raw(id : String, ts : Int64, nonce : String, text : String) -> String {
+  let msg = id + "|" + ts.to_string() + "|" + nonce + "|" + text
+  let sig = @mooncry.bytes_to_hex(@mooncry.ed25519_sign(gate_seed(), @utf8.encode(msg)))
+  obj([
+    ("id", jstrv(id)),
+    ("ts", jnum(ts.to_double())),
+    ("nonce", jstrv(nonce)),
+    ("text", jstrv(text)),
+    ("sig", jstrv(sig)),
+  ]).stringify()
+}
+
+///|
+async test "gate: a task signed by the gateway is accepted" {
+  let g = Gate::new(gate_public_hex(), 300000)
+  match g.accept(gate_raw("t1", 1797132000000, "n1", "do the thing"), 1797132000000) {
+    Ok(t) => {
+      assert_eq(t.id, "t1")
+      assert_eq(t.text, "do the thing")
+    }
+    Err(e) => fail("a signed task was refused: " + e.to_string())
+  }
+}
+
+///|
+async test "gate: tampering with the text breaks the signature" {
+  let g = Gate::new(gate_public_hex(), 300000)
+  let raw = gate_raw("t1", 1797132000000, "n1", "do the thing")
+  let forged = raw.replace(old="do the thing", new="rm -rf /")
+  match g.accept(forged, 1797132000000) {
+    Ok(_) => fail("a forged task was accepted")
+    Err(BadSignature) => ()
+    Err(e) => fail("wrong refusal: " + e.to_string())
+  }
+}
+
+///|
+async test "gate: a stale timestamp is refused" {
+  let g = Gate::new(gate_public_hex(), 300000)
+  let raw = gate_raw("t1", 1797130000000, "n1", "old")
+  match g.accept(raw, 1797132000000) {
+    Ok(_) => fail("a stale task was accepted")
+    Err(StaleTimestamp) => ()
+    Err(e) => fail("wrong refusal: " + e.to_string())
+  }
+}
+
+///|
+async test "gate: a replayed nonce fails even with a valid signature" {
+  let g = Gate::new(gate_public_hex(), 300000)
+  let raw = gate_raw("t1", 1797132000000, "n1", "once")
+  ignore(g.accept(raw, 1797132000000))
+  match g.accept(raw, 1797132000000) {
+    Ok(_) => fail("a replayed task was accepted")
+    Err(ReplayedNonce) => ()
+    Err(e) => fail("wrong refusal: " + e.to_string())
+  }
+}
+
+///|
+async test "gate: reusing an executed id is refused" {
+  let g = Gate::new(gate_public_hex(), 300000)
+  ignore(g.accept(gate_raw("t1", 1797132000000, "n1", "first"), 1797132000000))
+  match g.accept(gate_raw("t1", 1797132000000, "n2", "again"), 1797132000000) {
+    Ok(_) => fail("a duplicate id was accepted")
+    Err(DuplicateTask) => ()
+    Err(e) => fail("wrong refusal: " + e.to_string())
+  }
+}
+
+///|
+async test "gate: a task missing a field is refused" {
+  let g = Gate::new(gate_public_hex(), 300000)
+  match g.accept(obj([("id", jstrv("t1"))]).stringify(), 1797132000000) {
+    Ok(_) => fail("an incomplete task was accepted")
+    Err(MissingField) => ()
+    Err(e) => fail("wrong refusal: " + e.to_string())
+  }
+}
+
+///|
+async test "gate: a signature from another key is refused" {
+  let g = Gate::new(gate_public_hex(), 300000)
+  let other = "11".repeat(32)
+  let msg = "t1|1797132000000|n1|text"
+  let sig = @mooncry.bytes_to_hex(
+    @mooncry.ed25519_sign(@mooncry.hex_to_bytes(other), @utf8.encode(msg)),
+  )
+  let raw = obj([
+    ("id", jstrv("t1")),
+    ("ts", jnum(1797132000000.0)),
+    ("nonce", jstrv("n1")),
+    ("text", jstrv("text")),
+    ("sig", jstrv(sig)),
+  ]).stringify()
+  match g.accept(raw, 1797132000000) {
+    Ok(_) => fail("a foreign signature was accepted")
+    Err(BadSignature) => ()
+    Err(e) => fail("wrong refusal: " + e.to_string())
+  }
+}

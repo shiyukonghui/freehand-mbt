@@ -1,4 +1,5 @@
 import {
+  "cc06b/mooncry/lib" @mooncry,
   "moonbitlang/core/json",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/env",

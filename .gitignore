@@ -1,3 +1,6 @@
+# Mooncakes dependency cache
+.mooncakes/
+
 # Build output: everything under _build is generated, including the moon cache and lock.
 _build/
 
