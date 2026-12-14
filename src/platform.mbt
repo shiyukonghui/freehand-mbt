@@ -71,10 +71,25 @@ pub async fn list_dir(path : String) -> Array[String] {
 }
 
 ///|
+/// Strip one leading UTF-8 BOM (U+FEFF). Some transports prepend it to guest
+/// stdin; FHSP v1 requires the signed envelope to be the first character.
+pub fn strip_stdin_bom(line : String) -> String {
+  if line.has_prefix("\u{feff}") {
+    line.unsafe_substring(start=1, end=line.length())
+  } else {
+    line
+  }
+}
+
+///|
 /// One line from stdin without its terminator; None at end of input.
 pub async fn read_stdin_line() -> String? {
-  @stdio.stdin.text.read_line(include_newline=false) catch {
-    _ => None
+  let raw = @stdio.stdin.text.read_line(include_newline=false) catch {
+    _ => return None
+  }
+  match raw {
+    Some(line) => Some(strip_stdin_bom(line))
+    None => None
   }
 }
 

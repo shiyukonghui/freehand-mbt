@@ -750,6 +750,19 @@ async test "stdin: a one-line signed envelope is verified and its text survives"
 }
 
 ///|
+test "stdin: a leading gvx BOM is stripped before FHSP parsing" {
+  let raw = gate_raw("t_bom", 1797132000000, "n-bom", "READY")
+  let with_bom = "\u{feff}" + raw
+  assert_eq(strip_stdin_bom(with_bom), raw)
+  assert_eq(strip_stdin_bom(raw), raw)
+  assert_eq(strip_stdin_bom("\u{feff}"), "")
+  match verify_envelope(strip_stdin_bom(with_bom), gate_public_hex(), 1797132000000) {
+    Ok(t) => assert_eq(t.id, "t_bom")
+    Err(e) => fail("BOM-prefixed envelope was refused: " + e.to_string())
+  }
+}
+
+///|
 async test "stdin: a tampered one-line envelope is a bad_signature" {
   let raw = gate_raw("t1", 1797132000000, "n1", "do the thing")
   let forged = raw.replace(old="do the thing", new="rm -rf /")
