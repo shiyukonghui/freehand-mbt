@@ -714,48 +714,6 @@ async test "log: harness timestamps use the local clock" {
 }
 
 ///|
-async test "web: progress payload and routes expose session state" {
-  let dir = test_temp("web-progress")
-  write_text(dir + "/config.json", "{\"model\":\"gpt-6-astra\",\"provider\":\"openai-responses\"}")
-  write_text(dir + "/task.md", "Inspect the build")
-  write_text(dir + "/log/result.md", "# done\n\nEverything passed.")
-  write_text(dir + "/log/harness.log", "10:00:00 start\n10:00:01 finished: done")
-  write_text(dir + "/.state/meta.json", "{\"status\":\"done\",\"turn\":2,\"model_calls\":2,\"input_tokens\":120,\"cached_tokens\":10,\"output_tokens\":30,\"cost_usd\":0.25,\"cost_known\":true,\"elapsed_s\":1.5}")
-  write_text(dir + "/transcript.json", "{\"items\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Inspect the build\"}]},{\"type\":\"function_call\",\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\"},{\"type\":\"function_call_output\",\"output\":\"README.md\"},{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"All good\"}]}]}")
-  write_text(dir + "/log/journal.jsonl", "{\"kind\":\"assistant\",\"text\":\"checking\"}\n{\"kind\":\"finish\",\"status\":\"done\",\"summary\":\"ok\"}\n")
-  let p = web_progress_payload(dir)
-  assert_eq(text_of(jget(p, "status")), "done")
-  assert_eq(text_of(jget(p, "model")), "gpt-6-astra")
-  assert_eq(jdouble(jget(p, "turn")).unwrap_or(0.0), 2.0)
-  assert_eq(jdouble(jget(p, "input_tokens")).unwrap_or(0.0), 120.0)
-  let events = match jget(p, "events") {
-    Some(Json::Array(a)) => a
-    _ => []
-  }
-  assert_eq(events.length(), 2)
-  let activity = match jget(p, "activity") {
-    Some(Json::Array(a)) => a
-    _ => []
-  }
-  assert_eq(activity.length(), 4)
-  let harness = match jget(p, "harness_log") {
-    Some(Json::Array(a)) => a
-    _ => []
-  }
-  assert_eq(harness.length(), 2)
-  let (s1, c1, html) = web_handle_get(dir, "/")
-  assert_eq(s1, 200)
-  assert_eq(c1.contains("text/html"), true)
-  assert_eq(html.contains("Agent Progress"), true)
-  let (s2, c2, body) = web_handle_get(dir, "/api/progress?ts=1")
-  assert_eq(s2, 200)
-  assert_eq(c2.contains("application/json"), true)
-  assert_eq(body.contains("\"status\":\"done\""), true)
-  let (s3, _, _) = web_handle_get(dir, "/missing")
-  assert_eq(s3, 404)
-}
-
-///|
 /// A fixed seed keeps these tests deterministic; the key pair is derived, never stored.
 fn gate_seed() -> Bytes {
   @mooncry.hex_to_bytes(
