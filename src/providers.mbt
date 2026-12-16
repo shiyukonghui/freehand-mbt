@@ -26,6 +26,37 @@ suberror StreamFailure { StreamFailure(String?, String, Double?) }
 suberror StreamInterrupted { StreamInterrupted(String) }
 
 ///|
+#derive(Eq)
+pub enum NetworkKind {
+  Timeout
+  Stalled
+  Refused
+  Dns
+  Tls
+  ConnectionFailed
+  Other
+}
+
+///|
+suberror NetworkError { NetworkError(NetworkKind, String, Double?) }
+
+///|
+suberror JsonReadError { JsonReadError(String) }
+
+///|
+pub fn network_kind_name(k : NetworkKind) -> String {
+  match k {
+    Timeout => "timeout"
+    Stalled => "stalled"
+    Refused => "refused"
+    Dns => "dns"
+    Tls => "tls"
+    ConnectionFailed => "connection"
+    Other => "other"
+  }
+}
+
+///|
 /// (event, data) pairs from a server-sent-events line stream.
 pub fn iter_sse(lines : Array[String]) -> Array[(String?, String)] {
   let out : Array[(String?, String)] = []
@@ -116,6 +147,27 @@ pub async fn read_stream(lines : Array[String], agent : Agent) -> Json raise Err
         }
         Some(Json::String("response.completed")) => final_resp = json_option(fields.get("response"))
         Some(Json::String("response.incomplete")) => final_resp = json_option(fields.get("response"))
+        Some(Json::String("response.failed")) => {
+          let err = match json_option(fields.get("response")) {
+            Json::Object(rf) => json_option(rf.get("error"))
+            _ => jnullv()
+          }
+          let code = match jget(err, "code") {
+            Some(Json::String(s)) => Some(s)
+            _ => match jget(err, "type") { Some(Json::String(s)) => Some(s); _ => None }
+          }
+          raise StreamFailure(code, obj([("error", err)]).stringify(), None)
+        }
+        Some(Json::String("error")) => {
+          let code = match fields.get("code") {
+            Some(Json::String(s)) => Some(s)
+            _ => match fields.get("error") {
+              Some(Json::Object(ef)) => match ef.get("code") { Some(Json::String(s)) => Some(s); _ => None }
+              _ => None
+            }
+          }
+          raise StreamFailure(code, data, None)
+        }
         _ => ()
       }
       _ => ()
@@ -147,7 +199,9 @@ pub async fn read_stream(lines : Array[String], agent : Agent) -> Json raise Err
       for k in fields.keys() {
         fields2[k] = fields[k]
       }
-      fields2["output"] = jarr(output)
+      if output.length() > 0 || fields2.get("output") is None {
+        fields2["output"] = jarr(output)
+      }
       jobj(fields2)
     }
     _ => raise StreamInterrupted("the stream ended before its final event")
@@ -232,90 +286,70 @@ pub fn response_timeout_default(cfg : Json) -> Double {
 }
 
 ///|
-/// POST a JSON body; read a stream when one was asked for, else JSON.
+/// POST a JSON body and normalize the reply for the selected provider.
+/// The transport decides stream vs JSON by the response Content-Type; each provider parses its own format.
 pub async fn post(agent : Agent, url : String, headers : Json, body : Json, kind : String) -> Json raise Error {
-  let stream = want_stream(body, kind, agent)
-  let res = http_post(url, headers.stringify(), body.stringify(), stream)
-  match jget(res, "error") {
-    Some(Json::String(e)) => raise StreamInterrupted("could not reach the service: " + e)
-    _ => ()
-  }
+  let cfg = agent.cfg_of()
+  let timeout_ms = (response_timeout_default(cfg) * 1000.0).to_int()
+  let timeout_ms = if timeout_ms < 1 { 1 } else { timeout_ms }
+  let stall_ms = if timeout_ms > 2000000000 / 4 { 2000000000 } else { timeout_ms * 4 }
+  let res = http_post_ex(url, headers.stringify(), body.stringify(), timeout_ms, stall_ms)
   let status = match jget(res, "status") {
     Some(Json::Number(d, ..)) => d.to_int()
     _ => 0
   }
+  let resp_headers = jgetv(res, "headers")
   if status >= 400 {
     let resp_body = match jget(res, "body") {
       Some(Json::String(s)) => s
       _ => ""
     }
-    raise HttpError(status, resp_body, retry_after(jget(res, "headers")))
+    raise HttpError(status, resp_body, retry_after(Some(resp_headers)))
   }
-  match stream {
-    true => match jget(res, "events") {
-      Some(Json::Array(events)) => {
-        let lines : Array[String] = []
-        for ev in events {
-          match ev {
-            Json::Array(parts) => match parts[0] {
-              Json::String(_)  => ()
-              _ => ()
-            }
-            _ => ()
-          }
-        }
-        // events carry (event, data); rebuild the raw SSE text read_stream expects
-        let raw : Array[String] = []
-        for ev in events {
-          match ev {
-            Json::Array(parts) => {
-              let name = match parts[0] {
-                Json::String(s)  => s
-                _ => ""
-              }
-              let data = match parts[1] {
-                Json::String(s)  => s
-                _ => ""
-              }
-              if name.length() > 0 {
-                raw.push("event: " + name)
-              }
-              raw.push("data: " + data)
-              raw.push("")
-            }
-            _ => ()
-          }
-        }
-        let (anth_items, _anth_calls, anth_text) = anthropic_digest(body, false)
-        match kind {
-          ANTHROPIC => obj([("output", jarr(anth_items)), ("text", jstrv(anth_text))])
-          _ => read_stream(raw, agent)
-        }
-      }
-      _ => raise StreamInterrupted("the service sent no events")
-    }
-    false => match jget(res, "body") {
-      Some(Json::String(s)) => match parse(s.to_string_view()) {
-        Some(j) => j
-        None => raise StreamInterrupted("the API returned a response that could not be parsed")
-      }
-      _ => raise StreamInterrupted("the service sent no body")
-    }
-  }
-}
-fn want_stream(body : Json, kind : String, agent : Agent) -> Bool {
-  match kind {
-    ANTHROPIC => true
-    _ => match jget(body, "stream") {
-      Some(Json::True) => true
-      _ => agent_is_chatgpt(agent)
-    }
-  }
-}
-fn agent_is_chatgpt(agent : Agent) -> Bool {
-  match jget(agent.cfg_of(), "auth") {
-    Some(Json::String("chatgpt")) => true
+  let sse = match jget(res, "sse") {
+    Some(Json::True) => true
     _ => false
+  }
+  if sse {
+    let lines : Array[String] = []
+    match jget(res, "lines") {
+      Some(Json::Array(items)) => {
+        for it in items {
+          match it {
+            Json::String(s) => lines.push(s)
+            _ => ()
+          }
+        }
+      }
+      _ => ()
+    }
+    match kind {
+      RESPONSES => read_stream(lines, agent)
+      CHAT => chat_read_stream(lines, agent)
+      ANTHROPIC => anthropic_read_stream(lines, agent)
+      _ => read_stream(lines, agent)
+    }
+  } else {
+    let text = match jget(res, "body") {
+      Some(Json::String(s)) => s
+      _ => ""
+    }
+    let data = match parse(text.to_string_view()) {
+      Some(j) => j
+      None => raise JsonReadError("the API returned a response that could not be parsed")
+    }
+    match kind {
+      RESPONSES => check_json_reply(data, is_completed_response)
+      CHAT => {
+        let checked = check_json_reply(data, is_chat_complete)
+        chat_from_json(checked)
+      }
+      ANTHROPIC => {
+        let checked = check_json_reply(data, anthropic_complete)
+        anthropic_from_json(checked)
+      }
+      _ => data
+    }
   }
 }
 

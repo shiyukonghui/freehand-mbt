@@ -140,8 +140,33 @@ network_policies:
       - path: /sandbox/freehand-mbt.exe
 ```
 
-**策略只在创建沙箱时生效**。事后改 `policy.yaml` 不会影响已存在的沙箱，
-要放行新的 binary（比如调试用的 `/usr/bin/curl`）必须重建沙箱。
+### 策略可以热更新，但可执行文件不能换
+
+策略本身支持在运行中的沙箱上改，并带修订号与加载状态：
+
+```sh
+openshell policy lint policy.yaml          # 离线校验，不需要网关
+openshell policy update <sandbox> --rule-name model_api \
+  --binary /usr/bin/curl --add-endpoint api.github.com:443:read-only:rest:enforce --wait
+openshell policy list <sandbox>            # 每个 revision 的 hash 与是否 Loaded
+openshell policy get <sandbox> --base      # 你写的策略；--full 含 provider 追加的规则
+```
+
+`filesystem_policy`、Landlock 与进程相关设置只在沙箱启动时生效，要改这些得重建；
+`network_policies` 可以热更新。改 `policy.yaml` 文件本身不会影响已存在的沙箱，
+要作用到运行中的沙箱得用 `openshell policy update`。
+
+真正的硬约束是**可执行文件的黄金哈希**：OpenShell 在某个 binary 第一次发起连接时
+算出它的 SHA256 并缓存，之后同一路径的文件指纹一变就拒绝该 binary 的后续连接
+（`crates/openshell-supervisor-network/src/identity.rs` 的 `verify_or_cache`，
+报 `Binary integrity violation: {path} executable changed`）。
+
+所以**同一个沙箱里不能覆盖已放行路径上的可执行文件**。每换一个构建就新建一个沙箱，
+或者让每个构建走不同的路径（新路径同样要先在策略里放行）。
+
+容器里看到的表象是 `@socket.Tcp::connect_to_host(): Permission denied`,
+很容易被误判成策略没放行——先用 `openshell policy list` 确认 revision 与 hash，
+再想是不是换了二进制。
 
 ## 4. 建沙箱、上传、运行
 
@@ -172,28 +197,35 @@ openshell sandbox exec fmb12 -- /sandbox/freehand-mbt.exe \
 一次成功的最小任务：
 
 ```
-09:57:54 start: model=teleai/xing4.1-preview:free effort=high
-09:57:55 finished: done after 1 turns
+10:06:28 start: model=teleai/xing4.1-preview:free effort=high
+10:06:29 turn 1 | context 722 tokens | total in 722 (cached 0) out 22 | 0.028 min elapsed
+10:06:29 finished: done after 1 turns
 ```
 
 `log/result.md` 为 `# done` + `READY`；`.state/meta.json` 里 `status: done`、`model_calls: 1`、
-`input_tokens: 722`、`output_tokens: 33`；`.dev10.trace/requests.jsonl` 的响应帧
-`ok:true, status:200`，`body` 里能看到完整 `output`。四处一致。
+`input_tokens: 722`、`cached_tokens: 0`、`output_tokens: 22`、`last_context_tokens: 722`；
+`<session>.trace/requests.jsonl` 的响应帧 `ok:true, status:200`，`body` 里能看到完整 `output`。
+状态行、`meta.json`、trace、`result.md` 四处一致。
 
 排查时最有用的两个文件是 `log/harness.log`（人读）和 `<session>.trace/requests.jsonl`（机读，
 含请求帧、响应帧、usage 与截断后的响应体）。
 
 ## 6. 排查记录
 
-两个真 bug，都已修：
+三个真 bug，都已修：
 
 1. **`prov_send` 把异常吞成 `Json::Null`**（`src/providers4.mbt`）。`send_inner` 抛出的
    `HttpError`/`StreamFailure` 被 `catch { _ => jnullv() }` 丢掉，`call_model` 又把这个 null
    当成成功回复记成 `status 200`，于是容器内的真实错误在第一步就被销毁。表现为「200 但空回复，
    重试三次后 error」，`usage` 全 0、`body` 为 `null`。修法是让它 `raise Error`，交给
    `call_model` 已有的 catch 分类重试或上报。
-2. **沙箱策略是旧版本**。`fmb3` 建沙箱时策略里只有 ELF，后来为 curl 追加的条目不会生效，
-   于是 ELF 出网被拒，报 `@socket.Tcp::connect_to_host(): Permission denied`。
+2. **可执行文件被换掉触发黄金哈希拒绝**。往已跑通的沙箱里覆盖同名路径的 ELF，之后该 binary
+   的连接被拒。这是防篡改设计，不是策略问题，见第 3 节。
+3. **状态行的数字与货币显示**（`src/agent3.mbt` 的 `status_line`）。`cost_usd` 为 0 时不再
+   打印金额，计数直接输出 `meta` 原值。
+
+排查这类问题时，`log/harness.log` 与 `<session>.trace/requests.jsonl` 是唯一能看到真实原因的
+地方；只靠退出码和 `result.md` 会一路误判。
 
 被证伪的方向，别再试：
 
@@ -201,8 +233,11 @@ openshell sandbox exec fmb12 -- /sandbox/freehand-mbt.exe \
 - 从 `options(targets:)` 删 `schannel.mbt`（那是白名单，删掉等于对所有目标编译）。
 - 复制 Windows 的 `lib/include/core` 到 Linux `~/.moon`。
 - gzip / chunked 假设：显式 `Accept-Encoding: identity` 后问题依旧，chunked 响应也能正常解析。
+- 「策略只在创建时生效」：策略支持热更新与修订，真正的约束是可执行文件的黄金哈希。
 
-## 7. 已知残留
+## 7. 构建陷阱：moon 可能报 no work to do
 
-`Agent::status_line`（`src/agent3.mbt`）把 `last_context_tokens` 722 显示成 `555050`、
-把 `cost_usd` 0 显示成 `$48`。这一行同时进 `harness.log` 和模型上下文，尚未修。
+WSL 上连续两次 `moon build --target native` 都打印 `Finished. moon: no work to do`，
+产物 md5 却变了。结果是同一次运行里 `harness.log` 来自旧二进制、`meta.json` 来自新代码，
+出现 722 与 555050 两个数。改动 `src/` 之后如果构建说 no work to do，
+先删 `_build/` 再重建，别相信增量判断。

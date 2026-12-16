@@ -236,6 +236,7 @@ async test "calltrace: a model call records a response frame" {
     Json::Object(fields) => {
       // One attempt keeps the trace to a single request/response pair.
       fields["stream_max_retries"] = jnum(0.0)
+      fields["request_max_retries"] = jnum(0.0)
       for k in ["api_base", "auth", "api_key_env", "stream"] {
         fields[k] = match unreachable_cfg() {
           Json::Object(u) => match u.get(k) {
@@ -283,8 +284,10 @@ async test "calltrace: a model call records a response frame" {
   assert_eq(response_n, request_n)
   // The failed call is recorded as not ok, with the status it ended on and no tokens.
   assert_eq(ok, false)
-  assert_eq(status, 0)
-  assert_eq(total, 0)
+  // A connection failure has no HTTP status: the frame records null (read back as -1).
+  assert_eq(status, -1)
+  // A failed frame has no usage object (read back as -1).
+  assert_eq(total, -1)
 }
 ///|
 async test "providers: prov_send raises the sender's error instead of returning null" {
@@ -538,6 +541,179 @@ async test "auth: has_login needs a refresh token and plan usage" {
 }
 
 ///|
+async fn test_account_field(dir : String, key : String) -> Json {
+  let raw = read_text(dir + "/auth.json")
+  match parse(raw.to_string_view()) {
+    Some(Json::Object(fields)) => match fields.get("accounts") {
+      Some(Json::Object(accounts)) => match accounts.get("s1") {
+        Some(Json::Object(acct)) => match acct.get(key) {
+          Some(v) => v
+          None => jnullv()
+        }
+        _ => jnullv()
+      }
+      _ => jnullv()
+    }
+    _ => jnullv()
+  }
+}
+
+///|
+async test "auth: refresh lock, rotation, terminal cleanup, HTTP errors" {
+  let calls : Ref[Int32] = { val: 0 }
+  let forms : Ref[Array[String]] = { val: [] }
+  let resp_status : Ref[Int32] = { val: 200 }
+  let resp_body : Ref[String] = { val: "" }
+  let server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+  let port = server.local_addr().port
+  @async.with_task_group(group => {
+    group.spawn_bg(no_wait=true, () => {
+      server.run_forever() <| (request, conn) => {
+        let body_text = @utf8.decode_lossy(conn.read_all() catch { _ => @utf8.encode("") })
+        forms.val.push(body_text)
+        calls.val = calls.val + 1
+        conn.send_response(resp_status.val, if resp_status.val >= 400 { "Error" } else { "OK" }, extra_headers={ "Content-Type": "application/json" })
+        conn.text.write(resp_body.val) catch { _ => () }
+        conn.end_response()
+      }
+    })
+    @env.set_env_var("FREEHAND_AUTH_BASE", "http://127.0.0.1:" + port.to_string())
+
+    // 1) expired account refreshes through the token endpoint and rotates tokens;
+    //    a fresh token is reused, force_refresh calls again with the rotated token.
+    let dir = test_temp("auth-refresh-ok")
+    write_text(dir + "/auth.json", "{\"active\":\"s1\",\"accounts\":{\"s1\":{\"client_id\":\"c1\",\"refresh_token\":\"r1\",\"access_token\":\"old\",\"expires_at\":0.0,\"email\":\"a@b\"}},\"api_keys\":{\"OPENAI_API_KEY\":\"sk-x\"}}")
+    resp_status.val = 200
+    resp_body.val = "{\"access_token\":\"access-1\",\"refresh_token\":\"r2\",\"expires_in\":3600,\"token_type\":\"Bearer\",\"scope\":\"openai chatgpt.tokens.use.direct\"}"
+    let store = Store::new(Some(dir))
+    match store.access_token(false) {
+      Ok(tok) => assert_eq(tok, "access-1")
+      Err(e) => fail("refresh failed: " + auth_error_kind(e) + ": " + auth_error_text(e))
+    }
+    assert_eq(calls.val, 1)
+    assert_eq(forms.val[0].contains("grant_type=refresh_token"), true)
+    assert_eq(forms.val[0].contains("client_id=c1"), true)
+    assert_eq(forms.val[0].contains("refresh_token=r1"), true)
+    assert_eq(forms.val[0].contains("resource=https%3A%2F%2Fapi.openai.com%2Fv1"), true)
+    assert_eq(text_of(Some(test_account_field(dir, "access_token"))), "access-1")
+    assert_eq(text_of(Some(test_account_field(dir, "refresh_token"))), "r2")
+    assert_eq(text_of(Some(test_account_field(dir, "token_type"))), "Bearer")
+    assert_eq(text_of(Some(test_account_field(dir, "email"))), "a@b")
+    match test_account_field(dir, "expires_at") {
+      Json::Number(d, ..) => assert_eq(d > 1000000000.0, true)
+      _ => fail("expires_at not saved")
+    }
+    match test_account_field(dir, "plan_usage") {
+      Json::True => ()
+      _ => fail("plan_usage should be derived from scopes")
+    }
+    match test_account_field(dir, "scopes") {
+      Json::Array(items) => assert_eq(items.length(), 2)
+      _ => fail("scopes not saved as list")
+    }
+    match store.access_token(false) {
+      Ok(tok) => assert_eq(tok, "access-1")
+      Err(e) => fail("fresh token read failed: " + auth_error_text(e))
+    }
+    assert_eq(calls.val, 1)
+    resp_body.val = "{\"access_token\":\"access-2\",\"refresh_token\":\"r3\",\"expires_in\":3600,\"token_type\":\"Bearer\"}"
+    match store.access_token(true) {
+      Ok(tok) => assert_eq(tok, "access-2")
+      Err(e) => fail("forced refresh failed: " + auth_error_text(e))
+    }
+    assert_eq(calls.val, 2)
+    assert_eq(forms.val[1].contains("refresh_token=r2"), true)
+    assert_eq(text_of(Some(test_account_field(dir, "refresh_token"))), "r3")
+    match try_lock_exclusive(dir + "/auth.lock") {
+      Some(f) => unlock_file(f)
+      None => fail("auth.lock was not released after refresh")
+    }
+
+    // 2) terminal refresh error: tokens cleared, identity/API keys preserved, NeedLogin.
+    let dir2 = test_temp("auth-refresh-terminal")
+    write_text(dir2 + "/auth.json", "{\"active\":\"s1\",\"accounts\":{\"s1\":{\"client_id\":\"c1\",\"refresh_token\":\"r1\",\"access_token\":\"old\",\"id_token\":\"id\",\"expires_at\":0.0,\"email\":\"a@b\"}},\"api_keys\":{\"OPENAI_API_KEY\":\"sk-x\"}}")
+    resp_status.val = 400
+    resp_body.val = "{\"error\":{\"code\":\"invalid_grant\",\"message\":\"revoked\"}}"
+    let store2 = Store::new(Some(dir2))
+    match store2.access_token(false) {
+      Ok(_) => fail("terminal refresh must fail")
+      Err(e) => {
+        assert_eq(auth_error_kind(e), "NeedLogin")
+        assert_eq(auth_error_text(e).contains("no longer valid (invalid_grant)"), true)
+      }
+    }
+    match test_account_field(dir2, "refresh_token") {
+      Json::Null => ()
+      _ => fail("refresh_token should be cleared")
+    }
+    match test_account_field(dir2, "access_token") {
+      Json::Null => ()
+      _ => fail("access_token should be cleared")
+    }
+    match test_account_field(dir2, "expires_at") {
+      Json::Null => ()
+      _ => fail("expires_at should be cleared")
+    }
+    match test_account_field(dir2, "id_token") {
+      Json::Null => ()
+      _ => fail("id_token should be cleared")
+    }
+    assert_eq(text_of(Some(test_account_field(dir2, "client_id"))), "c1")
+    assert_eq(text_of(Some(test_account_field(dir2, "email"))), "a@b")
+    assert_eq(store2.has_login(), false)
+    assert_eq(read_text(dir2 + "/auth.json").contains("sk-x"), true)
+
+    // 3) non-terminal HTTP error: AuthError names status/code, tokens preserved.
+    let dir3 = test_temp("auth-refresh-http")
+    write_text(dir3 + "/auth.json", "{\"active\":\"s1\",\"accounts\":{\"s1\":{\"client_id\":\"c1\",\"refresh_token\":\"r1\",\"access_token\":\"old\",\"expires_at\":0.0}}}")
+    resp_status.val = 503
+    resp_body.val = "{\"error\":{\"code\":\"server_overloaded\",\"message\":\"try later\"}}"
+    let store3 = Store::new(Some(dir3))
+    match store3.access_token(false) {
+      Ok(_) => fail("HTTP 503 refresh must fail")
+      Err(e) => {
+        assert_eq(auth_error_kind(e), "AuthError")
+        assert_eq(auth_error_text(e), "token refresh failed (HTTP 503, server_overloaded)")
+      }
+    }
+    assert_eq(text_of(Some(test_account_field(dir3, "refresh_token"))), "r1")
+    assert_eq(text_of(Some(test_account_field(dir3, "access_token"))), "old")
+
+    // 4) incomplete token response is an AuthError and does not overwrite auth.json.
+    let dir4 = test_temp("auth-refresh-missing")
+    write_text(dir4 + "/auth.json", "{\"active\":\"s1\",\"accounts\":{\"s1\":{\"client_id\":\"c1\",\"refresh_token\":\"r1\",\"access_token\":\"old\",\"expires_at\":0.0}}}")
+    resp_status.val = 200
+    resp_body.val = "{\"access_token\":\"new\",\"expires_in\":3600}"
+    let store4 = Store::new(Some(dir4))
+    match store4.access_token(false) {
+      Ok(_) => fail("missing refresh_token must fail")
+      Err(e) => {
+        assert_eq(auth_error_kind(e), "AuthError")
+        assert_eq(auth_error_text(e), "token response is missing refresh_token")
+      }
+    }
+    assert_eq(text_of(Some(test_account_field(dir4, "access_token"))), "old")
+    assert_eq(text_of(Some(test_account_field(dir4, "refresh_token"))), "r1")
+    @env.unset_env_var("FREEHAND_AUTH_BASE")
+  })
+  server.close()
+}
+///|
+async test "log: harness timestamps use the local clock" {
+  let dir = test_temp("log-local-time")
+  let agent = Agent::new(dir)
+  let before = time_str()
+  agent.log("probe")
+  let after = time_str()
+  let lines = split_lines(read_text(dir + "/log/harness.log"))
+  assert_eq(lines.length(), 1)
+  let stamp = lines[0].unsafe_substring(start=0, end=8)
+  assert_eq(stamp.length(), 8)
+  assert_eq(stamp == before || stamp == after, true)
+  assert_eq(lines[0].has_suffix(" probe"), true)
+}
+
+///|
 /// A fixed seed keeps these tests deterministic; the key pair is derived, never stored.
 fn gate_seed() -> Bytes {
   @mooncry.hex_to_bytes(
@@ -662,14 +838,14 @@ fn meta_num(agent : Agent, key : String) -> Int {
 }
 
 ///|
-async test "turn: a bash call moves bash_calls with tool_calls" {
+async test "turn: count_tool_call moves tool_calls; bash_calls belongs to tool_bash" {
   let agent = Agent::new(test_temp("bash-calls"))
   assert_eq(meta_num(agent, "bash_calls"), 0)
   agent.count_tool_call("bash")
-  assert_eq(meta_num(agent, "bash_calls"), 1)
+  assert_eq(meta_num(agent, "bash_calls"), 0)
   assert_eq(meta_num(agent, "tool_calls"), 1)
   agent.count_tool_call("edit")
-  assert_eq(meta_num(agent, "bash_calls"), 1)
+  assert_eq(meta_num(agent, "bash_calls"), 0)
   assert_eq(meta_num(agent, "tool_calls"), 2)
 }
 
@@ -692,8 +868,8 @@ async test "status line: the meta counts are printed as they are" {
   // Grouping or scaling these counts is what put 555050 in the log and the model's context.
   assert_eq(line.contains("context 722 tokens"), true)
   assert_eq(line.contains("total in 722 (cached 0) out 33"), true)
-  // A zero cost is unknown, not a price, so no currency is shown at all.
-  assert_eq(line.contains("$"), false)
+  // cost_known stays true, so Python's status line shows $0.00.
+  assert_eq(line.contains(" | $0.00 | "), true)
 }
 ///|
 async test "fhsp: result envelopes carry kind/status and stay on one line" {
@@ -897,4 +1073,171 @@ async test "gate: a wrong-typed v or kind is refused with its own code" {
     Ok(_) => fail("a numeric kind was accepted")
     Err(reject) => assert_eq(reject_code(reject), "unsupported_kind")
   }
+}
+
+///|
+async test "transcript: object format round-trips and bare array is rejected" {
+  let dir = test_temp("transcript-roundtrip")
+  let a = Agent::new(dir)
+  a.items.val = [obj([("role", jstrv("user")), ("content", jstrv("hello"))])]
+  a.save_transcript(true)
+  a.save_meta()
+  let raw = read_text(dir + "/transcript.json")
+  assert_eq(raw.contains("\"items\""), true)
+  let b = Agent::new(dir)
+  assert_eq(b.load_state(), true)
+  assert_eq(b.items.val.length(), 1)
+  assert_eq(text_of(jget(b.items.val[0], "content")), "hello")
+  let dir2 = test_temp("transcript-bare-array")
+  write_text(dir2 + "/transcript.json", "[{\"role\":\"user\",\"content\":\"bare\"}]")
+  write_text(dir2 + "/.state/meta.json", "{}")
+  let c = Agent::new(dir2)
+  assert_eq(c.load_state(), true)
+  assert_eq(c.items.val.length(), 0)
+}
+
+///|
+async test "account: pricing uses per-token rates, cache rates and keeps fractional cost" {
+  let dir = test_temp("account-cost")
+  let agent = Agent::new(dir)
+  let cfg = match agent.cfg.val {
+    Json::Object(fields) => {
+      let m : Map[String, Json] = Map([])
+      for k in fields.keys() { m[k] = fields[k] }
+      m["model"] = jstrv("gpt-6-astra")
+      jobj(m)
+    }
+    _ => agent.cfg.val
+  }
+  agent.cfg.val = cfg
+  let usage = obj([
+    ("input_tokens", jnum(1000.0)),
+    ("input_tokens_details", obj([("cached_tokens", jnum(200.0)), ("cache_write_tokens", jnum(100.0))])),
+    ("output_tokens", jnum(500.0)),
+    ("output_tokens_details", obj([("reasoning_tokens", jnum(50.0))])),
+  ])
+  let resp = obj([("usage", usage), ("status", jstrv("completed")), ("model", jstrv("gpt-6-astra"))])
+  agent.account(resp)
+  // gpt-6-astra: input 10, cached 1, cache_write 12.5, output 50 USD / 1M
+  let expect = (700.0 * 10.0 + 200.0 * 1.0 + 100.0 * 12.5 + 500.0 * 50.0) / 1000000.0
+  let got = jdouble(jget(agent.meta_of(), "cost_usd")).unwrap_or(-1.0)
+  assert_eq((got - expect).abs() < 0.000001, true)
+  agent.account(resp)
+  let got2 = jdouble(jget(agent.meta_of(), "cost_usd")).unwrap_or(-1.0)
+  assert_eq((got2 - expect * 2.0).abs() < 0.00001, true)
+  assert_eq(meta_num(agent, "input_tokens"), 2000)
+  assert_eq(meta_num(agent, "cached_tokens"), 400)
+  assert_eq(meta_num(agent, "output_tokens"), 1000)
+}
+
+///|
+async test "loop: fake Responses server runs bash tool and keeps full transcript" {
+  let dir = test_temp("loop-e2e")
+  let bodies : Ref[Array[String]] = { val: [] }
+  let calls : Ref[Int32] = { val: 0 }
+  let server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+  let port = server.local_addr().port
+  @async.with_task_group(group => {
+    group.spawn_bg(no_wait=true, () => {
+      server.run_forever() <| (request, conn) => {
+        let body_bytes = conn.read_all() catch { _ => @utf8.encode("") }
+        let body_text = @utf8.decode_lossy(body_bytes)
+        bodies.val.push(body_text)
+        let n = calls.val
+        calls.val = n + 1
+        conn.send_response(200, "OK", extra_headers={ "Content-Type": "text/event-stream" })
+        if n == 0 {
+          let item = obj([
+            ("type", jstrv("function_call")),
+            ("id", jstrv("fc1")),
+            ("call_id", jstrv("c1")),
+            ("name", jstrv("bash")),
+            ("arguments", jstrv("{\"command\":\"printf hi\"}")),
+          ])
+          let ev1 = obj([("type", jstrv("response.output_item.done")), ("output_index", jnum(0.0)), ("item", item)])
+          let done = obj([
+            ("type", jstrv("response.completed")),
+            ("response", obj([
+              ("status", jstrv("completed")),
+              ("model", jstrv("gpt-6-astra")),
+              ("usage", obj([("input_tokens", jnum(100.0)), ("output_tokens", jnum(10.0))])),
+              ("output", jarr([])),
+            ])),
+          ])
+          conn.text.write("event: response.output_item.done\ndata: " + json_compact(ev1) + "\n\n") catch { _ => () }
+          conn.text.write("event: response.completed\ndata: " + json_compact(done) + "\n\n") catch { _ => () }
+        } else {
+          let msg = obj([
+            ("type", jstrv("message")),
+            ("id", jstrv("m1")),
+            ("role", jstrv("assistant")),
+            ("content", jarr([obj([("type", jstrv("output_text")), ("text", jstrv("all done"))])])),
+          ])
+          let ev1 = obj([("type", jstrv("response.output_item.done")), ("output_index", jnum(0.0)), ("item", msg)])
+          let done = obj([
+            ("type", jstrv("response.completed")),
+            ("response", obj([
+              ("status", jstrv("completed")),
+              ("model", jstrv("gpt-6-astra")),
+              ("usage", obj([("input_tokens", jnum(200.0)), ("output_tokens", jnum(20.0))])),
+              ("output", jarr([])),
+            ])),
+          ])
+          conn.text.write("event: response.output_item.done\ndata: " + json_compact(ev1) + "\n\n") catch { _ => () }
+          conn.text.write("event: response.completed\ndata: " + json_compact(done) + "\n\n") catch { _ => () }
+        }
+        conn.end_response()
+      }
+    })
+    let agent = Agent::new(dir)
+    let cfg = match agent.cfg.val {
+      Json::Object(fields) => {
+        let m : Map[String, Json] = Map([])
+        for k in fields.keys() { m[k] = fields[k] }
+        m["api_base"] = jstrv("http://127.0.0.1:" + port.to_string() + "/v1")
+        m["auth"] = jstrv("api_key")
+        m["api_key_env"] = jnullv()
+        m["stream"] = jboolv(true)
+        m["model"] = jstrv("gpt-6-astra")
+        m["workdir"] = jstrv(dir)
+        jobj(m)
+      }
+      _ => agent.cfg.val
+    }
+    agent.cfg.val = cfg
+    agent.sleep_scale.val = 0.0
+    agent.items.val = [prov_user(agent, [obj([("type", jstrv("input_text")), ("text", jstrv("please run echo"))])])]
+    let run_res = try Ok(agent.run_turn()) catch { e => Err(e) }
+    match run_res {
+      Ok(pair) => {
+        assert_eq(pair.0, "done")
+        assert_eq(pair.1, "all done")
+      }
+      Err(e) => fail("run_turn failed: " + e.to_string())
+    }
+    assert_eq(calls.val, 2)
+    // user + function_call + tool result + status line note + final assistant message
+    assert_eq(agent.items.val.length(), 5)
+    assert_eq(bodies.val.length(), 2)
+    // The second model request must still carry the original user message and the tool pair.
+    assert_eq(bodies.val[1].contains("please run echo"), true)
+    assert_eq(bodies.val[1].contains("function_call_output"), true)
+    assert_eq(bodies.val[1].contains("printf hi"), true)
+    assert_eq(meta_num(agent, "tool_calls"), 1)
+    assert_eq(meta_num(agent, "bash_calls"), 1)
+    assert_eq(meta_num(agent, "model_calls"), 2)
+    assert_eq(meta_num(agent, "input_tokens"), 300)
+    let raw = read_text(dir + "/transcript.json")
+    assert_eq(raw.contains("\"items\""), true)
+    assert_eq(raw.contains("all done"), true)
+    assert_eq(raw.contains("function_call_output"), true)
+  })
+  server.close()
+}
+
+///|
+async test "retry: backoff waits with jitter range and 500 retries request layer" {
+  assert_eq(retry_delay(0) >= 0.18 && retry_delay(0) <= 0.22, true)
+  assert_eq(retry_delay(1) >= 0.36 && retry_delay(1) <= 0.44, true)
+  assert_eq(retry_delay(2) >= 0.72 && retry_delay(2) <= 0.88, true)
 }

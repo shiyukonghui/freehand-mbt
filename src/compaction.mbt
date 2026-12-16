@@ -76,7 +76,10 @@ fn check_object(fields : Map[String, Json]) -> Result[Unit, String] {
     }
     None => ()
   }
-  ignore(budgets(fields))
+  match budgets(fields) {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
   match fields.get("model_overrides") {
     Some(v) => match v {
       Json::Object(overrides) => {
@@ -87,7 +90,15 @@ fn check_object(fields : Map[String, Json]) -> Result[Unit, String] {
                 if !key.contains("/") {
                   return Err("compaction.model_overrides uses provider/model keys and object values")
                 }
-                ignore(budgets(entry))
+                for ek in entry.keys() {
+                  if ek != "threshold_tokens" && ek != "reserve_tokens" && ek != "keep_recent_tokens" {
+                    return Err("model compaction overrides only accept token budgets")
+                  }
+                }
+                match budgets(entry) {
+                  Ok(_) => ()
+                  Err(e) => return Err(e)
+                }
               }
             }
             _ => return Err("compaction.model_overrides uses provider/model keys and object values")
@@ -268,7 +279,7 @@ fn is_image(fields : Map[String, Json]) -> Bool {
 
 ///|
 pub fn fingerprint(value : Json) -> String {
-  sha256_hex(@utf8.encode(Json::object(sort_fields(value)).stringify()))
+  sha256_hex(@utf8.encode(json_python_default(value, true)))
 }
 
 ///|
@@ -309,7 +320,8 @@ fn sort_fields(v : Json) -> Map[String, Json] {
 
 ///|
 /// The session's context size in tokens.
-pub fn context_tokens(items : Array[Json], prompt : String, tools : Json, baseline : Json?) -> Int32 {
+pub fn context_tokens(items : Array[Json], model : String, provider : String, prompt : String, tools : Json, baseline : Json?) -> Int32 {
+  let fallback = estimate(jstrv(prompt)) + estimate(tools) + estimate(jarr(items))
   match baseline {
     Some(b) => match b {
       Json::Object(fields) => {
@@ -321,24 +333,25 @@ pub fn context_tokens(items : Array[Json], prompt : String, tools : Json, baseli
           Some(Json::Number(d, ..)) => d.to_int()
           _ => 0
         }
-        let prefix_ok = match mget(fields, "prefix") {
-          Some(Json::String(p)) => p == fingerprint(jarrv(items[:count]))
-          _ => false
+        if baseline_tokens > 0 && count <= items.length() && count >= 0 {
+          let prefix_ok = match mget(fields, "prefix") {
+            Some(Json::String(p)) => p == fingerprint(jarrv(items[:count]))
+            _ => false
+          }
+          let request = jarr([jstrv(model), jstrv(provider), jstrv(prompt), tools])
+          let request_ok = match mget(fields, "request") {
+            Some(Json::String(r)) => r == fingerprint(request)
+            _ => false
+          }
+          if prefix_ok && request_ok {
+            return baseline_tokens + estimate(jarrv(items[count:]))
+          }
         }
-        let request = jarr([jstrv(""), jstrv(prompt), tools])
-        let request_ok = match mget(fields, "request") {
-          Some(Json::String(r)) => r == fingerprint(request)
-          _ => false
-        }
-        if baseline_tokens > 0 && count <= items.length() && prefix_ok && request_ok {
-          baseline_tokens + estimate(jarrv(items[count:]))
-        } else {
-          estimate(jstrv(prompt)) + estimate(tools) + estimate(jarr(items))
-        }
+        fallback
       }
-      _ => estimate(jstrv(prompt)) + estimate(tools) + estimate(jarr(items))
+      _ => fallback
     }
-    None => estimate(jstrv(prompt)) + estimate(tools) + estimate(jarr(items))
+    None => fallback
   }
 }
 
@@ -423,7 +436,8 @@ fn user_start_item(item : Json) -> Bool {
       if results.length() > 0 {
         return false
       }
-      !text_of(fields.get("content")).starts_with(PREFIX)
+      let tx = text_of(fields.get("content"))
+      !tx.starts_with(PREFIX) && !tx.starts_with("[harness]")
     }
     _ => false
   }
@@ -556,6 +570,68 @@ pub fn serialize(items : Array[Json], provider : String) -> String {
   for item in items {
     match item {
       Json::Object(fields) => {
+        // Native Chat/Anthropic messages are summarized in Responses terms.
+        if provider == "openai-chat" || provider == "anthropic" {
+          let role = match fields.get("role") {
+            Some(Json::String(s)) => s
+            _ => ""
+          }
+          if role == "tool" {
+            let out = text_of(fields.get("content"))
+            lines.push("[Tool result]: " + truncate_summary_output(out))
+            continue
+          }
+          match fields.get("content") {
+            Some(Json::Array(blocks)) => {
+              for b in blocks {
+                let bt = match jget(b, "type") { Some(Json::String(s)) => s; _ => "" }
+                if bt == "tool_use" {
+                  let name = str_of_json(jgetv(b, "name"))
+                  let input = json_python_default(jgetv(b, "input"), false)
+                  lines.push("[Assistant tool call]: " + name + "(" + input + ")")
+                } else if bt == "tool_result" {
+                  let out = text_of(jget(b, "content"))
+                  lines.push("[Tool result]: " + truncate_summary_output(out))
+                } else if bt == "text" {
+                  let tx = str_of_json(jgetv(b, "text"))
+                  if tx.length() > 0 {
+                    lines.push("[" + title_case(if role.length() > 0 { role } else { "user" }) + "]: " + tx)
+                  }
+                }
+                // thinking / redacted_thinking skipped
+              }
+            }
+            Some(Json::String(tx)) => {
+              if tx.length() > 0 {
+                lines.push("[" + title_case(if role.length() > 0 { role } else { "user" }) + "]: " + tx)
+              }
+            }
+            Some(other) => {
+              let tx = text_of(Some(other))
+              if tx.length() > 0 {
+                lines.push("[" + title_case(if role.length() > 0 { role } else { "user" }) + "]: " + tx)
+              }
+            }
+            None => ()
+          }
+          if role == "assistant" {
+            match fields.get("tool_calls") {
+              Some(Json::Array(tcs)) => {
+                for tc in tcs {
+                  let fn_obj = jgetv(tc, "function")
+                  let name = str_of_json(jgetv(fn_obj, "name"))
+                  let args = match jget(fn_obj, "arguments") {
+                    Some(Json::String(s)) => s
+                    _ => "{}"
+                  }
+                  lines.push("[Assistant tool call]: " + name + "(" + args + ")")
+                }
+              }
+              _ => ()
+            }
+          }
+          continue
+        }
         match fields.get("type") {
           Some(Json::String("reasoning")) => ()
           Some(Json::String("function_call")) => {
@@ -574,12 +650,7 @@ pub fn serialize(items : Array[Json], provider : String) -> String {
               Some(Json::String(s)) => s
               other => text_of(other)
             }
-            let truncated = if output.length() > 2000 {
-              output.unsafe_substring(start=0, end=2000) + "\n[... " + (output.length() - 2000).to_string() + " more characters truncated]"
-            } else {
-              output
-            }
-            lines.push("[Tool result]: " + truncated)
+            lines.push("[Tool result]: " + truncate_summary_output(output))
           }
           _ => {
             let content = text_of(fields.get("content"))
@@ -597,6 +668,13 @@ pub fn serialize(items : Array[Json], provider : String) -> String {
     }
   }
   join_summary_lines(lines)
+}
+fn truncate_summary_output(output : String) -> String {
+  if output.length() > 2000 {
+    output.unsafe_substring(start=0, end=2000) + "\n[... " + (output.length() - 2000).to_string() + " more characters truncated]"
+  } else {
+    output
+  }
 }
 fn title_case(s : String) -> String {
   if s.length() == 0 {
@@ -633,20 +711,298 @@ pub fn prompt(items : Array[Json], provider : String, previous : String, split :
 }
 
 ///|
-/// A service's answer is an overflow when it is not a rate limit.
-pub fn overflow(body : String, status : Int32?, code : String?) -> Bool {
-  if ci_any(body, ["rate limit", "too many requests", "throttl"]) {
+suberror CompactionValueError { CompactionValueError(String) }
+
+fn arr_field(j : Json, key : String) -> Array[Json] {
+  match jget(j, key) {
+    Some(Json::Array(items)) => items
+    _ => []
+  }
+}
+
+fn str_field(j : Json, key : String) -> String {
+  match jget(j, key) {
+    Some(Json::String(s)) => s
+    _ => ""
+  }
+}
+
+fn ctx_window_of(cfg : Json) -> Int32? {
+  match jget(cfg, "context_window") {
+    Some(Json::Number(d, ..)) => if d > 0.0 { Some(d.to_int()) } else { None }
+    _ => None
+  }
+}
+
+///|
+pub fn Agent::compaction_enabled(self : Agent) -> Bool {
+  let provider = prov_name(self.provider.val)
+  let model = str_of_json(jgetv(self.cfg.val, "model"))
+  let opts = settings(jget(self.cfg.val, "compaction"), provider, model)
+  match jget(opts, "enabled") {
+    Some(Json::True) => true
+    _ => false
+  }
+}
+
+///|
+pub fn Agent::usage_checkpoint_now(self : Agent) -> Json {
+  let model = str_of_json(jgetv(self.cfg.val, "model"))
+  let provider = prov_name(self.provider.val)
+  let tools = jarr(tool_specs(self.user))
+  usage_checkpoint(self.items.val, model, provider, self.request_prompt(), tools)
+}
+
+///|
+pub fn Agent::context_tokens_now(self : Agent) -> Int32 {
+  let model = str_of_json(jgetv(self.cfg.val, "model"))
+  let provider = prov_name(self.provider.val)
+  let tools = jarr(tool_specs(self.user))
+  let baseline : Json? = match jget(self.meta.val, "compaction_usage") {
+    Some(Json::Object(_) as b) => Some(b)
+    _ => None
+  }
+  context_tokens(self.items.val, model, provider, self.request_prompt(), tools, baseline)
+}
+
+fn build_summary_cfg(original_cfg : Json, cap : Int32) -> Json {
+  let out : Map[String, Json] = Map([])
+  match original_cfg {
+    Json::Object(fields) => {
+      for k in fields.keys() {
+        out[k] = fields[k]
+      }
+    }
+    _ => ()
+  }
+  let clean_extra : Map[String, Json] = Map([])
+  match jget(original_cfg, "request_extra") {
+    Some(Json::Object(extra)) => {
+      let forbidden = ["tools", "tool_choice", "parallel_tool_calls", "messages", "input", "system",
+        "instructions", "max_tokens", "max_completion_tokens", "max_output_tokens", "response_format", "text"]
+      for k in extra.keys() {
+        let mut drop = false
+        for f in forbidden {
+          if f == k {
+            drop = true
+          }
+        }
+        if !drop {
+          clean_extra[k] = extra[k]
+        }
+      }
+    }
+    _ => ()
+  }
+  out["max_output_tokens"] = jnumi(cap)
+  out["mid_turn_steering"] = jstrv("off")
+  out["parallel_tool_calls"] = jboolv(true)
+  out["request_extra"] = jobj(clean_extra)
+  jobj(out)
+}
+
+fn output_has_refusal(resp : Json) -> Bool {
+  match jget(resp, "output") {
+    Some(Json::Array(items)) => {
+      for item in items {
+        match jget(item, "content") {
+          Some(Json::Array(parts)) => {
+            for p in parts {
+              match jget(p, "type") {
+                Some(Json::String("refusal")) => return true
+                _ => ()
+              }
+            }
+          }
+          _ => ()
+        }
+      }
+      false
+    }
+    _ => false
+  }
+}
+
+async fn summarize_for_compaction(self : Agent, prepared : Json, original_cfg : Json, last_ctx : Int32, ctx_est : Int32) -> String raise Error {
+  let provider = prov_name(self.provider.val)
+  let tasks : Array[(Array[Json], String, Bool)] = []
+  let history = arr_field(prepared, "history")
+  let previous = str_field(prepared, "previous")
+  tasks.push((history, previous, false))
+  let prefix = arr_field(prepared, "prefix")
+  if prefix.length() > 0 {
+    tasks.push((prefix, "", true))
+  }
+  let parts : Array[String] = []
+  for task in tasks {
+    let messages = task.0
+    let prev = task.1
+    let split = task.2
+    if messages.length() == 0 && prev.length() == 0 {
+      continue
+    }
+    let content = prompt(messages, provider, prev, split)
+    let summary_items = [prov_user(self, [obj([("type", jstrv("input_text")), ("text", jstrv(content))])])]
+    let mut cap = match jget(original_cfg, "max_output_tokens") {
+      Some(Json::Number(d, ..)) => if d > 0.0 { d.to_int() } else { 16384 }
+      _ => 16384
+    }
+    match ctx_window_of(original_cfg) {
+      Some(window) => {
+        let fit = window - estimate(jarr(summary_items)) - estimate(jstrv(SYSTEM)) - 1024
+        if fit < cap {
+          cap = fit
+        }
+      }
+      None => ()
+    }
+    if cap < 256 {
+      raise CompactionValueError("not enough context space to generate a summary")
+    }
+    let summary_cfg = build_summary_cfg(original_cfg, cap)
+    self.summary_override.val = Some(obj([
+      ("cfg", summary_cfg),
+      ("items", jarr(summary_items)),
+      ("prompt", jstrv(SYSTEM)),
+      ("tools", jarr([])),
+    ]))
+    let resp = self.call_model()
+    self.account(resp)
+    meta_set(self, "last_context_tokens", jnumi(last_ctx))
+    self.context_est.val = ctx_est
+    let status = match jget(resp, "status") { Some(Json::String(s)) => s; _ => "" }
+    let stop_reason = match jget(resp, "stop_reason") { Some(Json::String(s)) => s; _ => "" }
+    let (_, calls, reply) = prov_digest(self, resp, false)
+    let refused_flag = match jget(resp, "refusal") {
+      Some(Json::Null) | None => false
+      Some(_) => true
+    }
+    if status != "completed" || calls.length() > 0 || reply.trim().length() == 0 || refused_flag || stop_reason == "refusal" || output_has_refusal(resp) {
+      raise CompactionValueError("the summary was empty, incomplete, refused, or contained tool calls")
+    }
+    let reply_t = reply.trim().to_owned()
+    parts.push((if split { "## Current Task (Early Messages)\n" } else { "" }) + reply_t)
+  }
+  join_summary_lines(parts)
+}
+
+pub async fn Agent::compaction_event(self : Agent, kind : String, fields : Json) -> Unit {
+  self.journal(kind, fields)
+}
+
+fn remove_obj_field(v : Json, key : String) -> Json {
+  match v {
+    Json::Object(fields) => {
+      let out : Map[String, Json] = Map([])
+      for k in fields.keys() {
+        if k != key {
+          out[k] = fields[k]
+        }
+      }
+      jobj(out)
+    }
+    _ => v
+  }
+}
+
+fn pad4(v : Int32) -> String {
+  let s = v.to_string()
+  if s.length() == 1 { "000" + s } else if s.length() == 2 { "00" + s } else if s.length() == 3 { "0" + s } else { s }
+}
+
+///|
+pub async fn Agent::compact_context(self : Agent, force : Bool) -> Bool raise Error {
+  let provider = prov_name(self.provider.val)
+  let model = str_of_json(jgetv(self.cfg.val, "model"))
+  let opts = settings(jget(self.cfg.val, "compaction"), provider, model)
+  let enabled = match jget(opts, "enabled") { Some(Json::True) => true; _ => false }
+  let before = self.context_tokens_now()
+  let limit_opts = if enabled { opts } else { set_obj_field(opts, "threshold_tokens", jnullv()) }
+  let ctx_window = ctx_window_of(self.cfg.val)
+  let limit = threshold(ctx_window, limit_opts)
+  if !force {
+    match limit {
+      Some(l) => if before <= l { return false }
+      None => return false
+    }
+  }
+  let keep_tokens = match jget(opts, "keep_recent_tokens") {
+    Some(Json::Number(d, ..)) => d.to_int()
+    _ => 20000
+  }
+  let prepared = match prepare(self.items.val, keep_tokens) {
+    None => return false
+    Some(p) => p
+  }
+  self.check_cancel()
+  let original : Array[Json] = []
+  for it in self.items.val {
+    original.push(it)
+  }
+  let original_cfg = self.cfg.val
+  let last_ctx = meta_double(self, "last_context_tokens").to_int()
+  let prev_ctx_est = self.context_est.val
+  let original_sha = self.transcript_sha.val
+  let reason = if force { "overflow" } else if enabled { "threshold" } else { "fallback" }
+  self.compacting.val = true
+  let sum_res = try Ok(summarize_for_compaction(self, prepared, original_cfg, last_ctx, prev_ctx_est)) catch { e => Err(e) }
+  self.compacting.val = false
+  self.summary_override.val = None
+  meta_set(self, "last_context_tokens", jnumi(last_ctx))
+  self.context_est.val = prev_ctx_est
+  self.save_meta()
+  let summary = match sum_res {
+    Ok(s) => s
+    Err(Cancelled) => raise Cancelled
+    Err(e) => {
+      let error = match e {
+        ModelError(st, body, code, _) => self.failure_text(st, error_detail(body), code)
+        NeedLogin(msg) => msg
+        AuthError(msg) => msg
+        CompactionValueError(msg) => msg
+        _ => e.to_string()
+      }
+      self.compaction_event("compaction_failed", obj([("error", jstrv(error))]))
+      return false
+    }
+  }
+  self.check_cancel()
+  let summary_text = PREFIX + summary + SUFFIX
+  let replacement : Array[Json] = [prov_user(self, [obj([("type", jstrv("input_text")), ("text", jstrv(summary_text))])])]
+  for k in arr_field(prepared, "kept") {
+    replacement.push(k)
+  }
+  if summary.length() == 0 || estimate(jarr(replacement)) >= estimate(jarr(original)) {
+    self.compaction_event("compaction_failed", obj([("error", jstrv("the summary would not reduce the context"))]))
     return false
   }
-  if status == Some(413) {
-    return true
+  self.load_transcript_if_edited("before the call")
+  if self.transcript_sha.val != original_sha {
+    self.compaction_event("compaction_failed", obj([("error", jstrv("the transcript changed while summarizing; kept the edit"))]))
+    return false
   }
-  if code == Some("context_length_exceeded") {
-    return true
-  }
-  ci_any(body, [
-    "context length", "context window", "exceed", "limit", "maximum context", "prompt is too long",
-    "input token count", "maximum prompt length", "model token limit", "reduce the length of the messages",
-    "available context size", "the model's context size"
-  ])
+  let turn = json_number_of(jget(self.meta.val, "turn"))
+  let tag = cut(uuid4_hex(), 8)
+  let archive = self.out_dir + "/compaction-" + pad4(turn) + "-" + tag + ".json"
+  write_text_atomic(archive, json_python_default(obj([("items", jarr(original))]), false) + "\n")
+  self.trace.edit(turn, "compaction", original, replacement)
+  self.items.val = replacement
+  self.request_ends.val = []
+  self.meta.val = remove_obj_field(self.meta.val, "compaction_usage")
+  self.context_est.val = self.context_tokens_now()
+  self.edited_pending.val = true
+  self.save_transcript(true)
+  self.save_meta()
+  self.compaction_event("compaction", obj([
+    ("tokens_before", jnumi(before)),
+    ("estimated_tokens_after", jnumi(self.context_est.val)),
+    ("old_items", jnumi(original.length())),
+    ("new_items", jnumi(replacement.length())),
+    ("archive", jstrv(archive)),
+    ("reason", jstrv(reason)),
+    ("fallback", jboolv(!enabled)),
+  ]))
+  true
 }
+
+

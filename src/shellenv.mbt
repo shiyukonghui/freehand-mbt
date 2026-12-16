@@ -222,7 +222,8 @@ fn apply_policy(env : Map[String, Json], policy : Json, out : Map[String, Json])
         for key in fields.keys() {
           match fields[key] {
             Json::Null => ()
-            other => out[key] = other
+            Json::String(s) => out[key] = Json::Json(s)
+            other => out[key] = jstrv(python_str(other))
           }
         }
       }

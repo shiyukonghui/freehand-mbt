@@ -416,7 +416,22 @@ pub fn chat_digest(resp : Json, keep_reasoning : Bool) -> (Array[Json], Array[Js
     }
     _ => Map([])
   }
-  let msg_out : Map[String, Json] = msg
+  let msg_out : Map[String, Json] = Map([])
+  for k in msg.keys() {
+    if k == "reasoning_content" || k == "reasoning" || k == "reasoning_details" {
+      if keep_reasoning {
+        msg_out[k] = msg[k]
+      }
+    } else {
+      msg_out[k] = msg[k]
+    }
+  }
+  if msg_out.get("role") is None {
+    msg_out["role"] = jstrv("assistant")
+  }
+  if msg_out.get("content") is None {
+    msg_out["content"] = jstrv("")
+  }
   let calls : Array[Json] = []
   match msg_out.get("tool_calls") {
     Some(Json::Array(tcs)) => {
@@ -1136,13 +1151,13 @@ pub fn chat_mark_anthropic_cache(messages : Array[Json]) -> Array[Json] {
 ///|
 /// The Chat Completions request body.
 pub fn chat_body(agent : Agent) -> Json raise Error {
-  let cfg = agent.cfg_of()
+  let cfg = agent.request_cfg()
   let (host, raw, slug) = chat_target(jget(cfg, "api_base"), jget(cfg, "model"))
-  let (send_reasoning, fill_empty) = chat_sends_reasoning(jget(cfg, "send_reasoning"), host, slug, agent.items.val)
+  let (send_reasoning, fill_empty) = chat_sends_reasoning(jget(cfg, "send_reasoning"), host, slug, agent.request_items())
   let mistral = host_ends(host, ["mistral.ai"]) || slug_starts_with_any(slug, mistral_models)
   let mut id_map : Map[String, String] = Map([])
-  let mut messages : Array[Json] = [obj([("role", jstrv("system")), ("content", jstrv(agent.prompt_of()))])]
-  let items = normalize_parts(agent.items.val)
+  let mut messages : Array[Json] = [obj([("role", jstrv("system")), ("content", jstrv(agent.request_prompt()))])]
+  let items = normalize_parts(agent.request_items())
   for it in items {
     match it {
       Json::Object(fields) => {
@@ -1266,8 +1281,8 @@ pub fn chat_body(agent : Agent) -> Json raise Error {
     ("messages", jarr(messages)),
     ("stream", if bool_of_cfg(cfg, "stream", true) { jboolv(true) } else { jboolv(false) })
   ]
-  pairs.push(("tools", jarr(chat_tools(agent.tools_json_items()))))
-  if bool_of_cfg(cfg, "stream", true) {
+  pairs.push(("tools", jarr(chat_tools(agent.request_tools()))))
+  if bool_of_cfg(cfg, "stream", true) && !agent.no_stream_options.val {
     pairs.push(("stream_options", obj([("include_usage", jboolv(true))])))
   }
   match jget(cfg, "max_output_tokens") {
@@ -1461,53 +1476,43 @@ fn merge_objects(a : Json, b : Json) -> Json {
 
 ///|
 pub async fn chat_send(agent : Agent, token : String?, kind : String) -> Json raise Error {
-  let cfg = agent.cfg_of()
+  let cfg = agent.request_cfg()
   match jget(cfg, "api_base") {
     Some(_) => ()
     None => raise HttpError(400, "{\"error\": {\"message\": \"openai-chat needs api_base, e.g. https://openrouter.ai/api/v1\"}}", None)
   }
   let base = str_of_json(jgetv(cfg, "api_base"))
   let host = str_find_host(base)
-  let mut headers = obj([("Content-Type", jstrv("application/json"))])
+  let mut headers = obj([("Content-Type", jstrv("application/json")), ("User-Agent", jstrv("freehand/" + VERSION))])
   match token {
-    Some(t) => {
-      let h : Map[String, Json] = Map([])
-      for k in match headers {
-        Json::Object(fields)  => fields.keys()
-        _ => []
-      } {
-        h[k] = match headers {
-          Json::Object(fields)  => fields[k]
-          _ => jnullv()
-        }
-      }
-      h["Authorization"] = jstrv("Bearer " + t)
-      headers = jobj(h)
-    }
+    Some(t) => headers = set_obj_key(headers, "Authorization", jstrv("Bearer " + t))
     None => ()
   }
   if contains_ci(host, "openrouter.ai") {
     let session_id = match jget(agent.meta_of(), "session_id") {
-      Some(Json::String(s)) => s
+      Some(Json::String(s)) => uuid_dashed(s)
       _ => ""
     }
-    let h : Map[String, Json] = Map([])
-    for k in match headers {
-      Json::Object(fields)  => fields.keys()
-      _ => []
-    } {
-      h[k] = match headers {
-        Json::Object(fields)  => fields[k]
-        _ => jnullv()
-      }
-    }
-    h["x-session-id"] = jstrv(session_id)
-    headers = jobj(h)
+    headers = set_obj_key(headers, "x-session-id", jstrv(session_id))
   }
   let url = trim_right(base, "/") + "/chat/completions"
   let body = chat_body(agent)
   agent.sending(body, "messages")
-  post(agent, url, headers, body, CHAT)
+  let has_stream_options = match jget(body, "stream_options") {
+    Some(Json::Null) | None => false
+    _ => true
+  }
+  try {
+    post(agent, url, headers, body, CHAT)
+  } catch {
+    HttpError(status, err_body, ra) if status == 400 && contains_ci(err_body, "stream_options") && has_stream_options => {
+      agent.no_stream_options.val = true
+      let body2 = chat_body(agent)
+      agent.sending(body2, "messages")
+      post(agent, url, headers, body2, CHAT)
+    }
+    e => raise e
+  }
 }
 fn is_chat_complete(d : Json) -> Bool {
   match d {

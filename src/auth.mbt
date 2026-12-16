@@ -18,6 +18,25 @@ suberror AuthError { AuthError(String) }
 suberror NeedLogin { NeedLogin(String) }
 
 ///|
+pub fn auth_error_kind(e : Error) -> String {
+  match e {
+    NeedLogin(_) => "NeedLogin"
+    AuthError(_) => "AuthError"
+    _ => "Other"
+  }
+}
+
+///|
+pub fn auth_error_text(e : Error) -> String {
+  match e {
+    NeedLogin(m) => m
+    AuthError(m) => m
+    NetworkError(_, m, _) => m
+    _ => e.to_string()
+  }
+}
+
+///|
 /// auth.json: {"active": <subject>, "accounts": {<subject>: record}, "api_keys": {...}}.
 pub struct Store {
   root : String
@@ -27,10 +46,11 @@ pub struct Store {
 ///|
 /// $FREEHAND_HOME (default ~/.freehand).
 pub fn home_dir() -> String {
-  match @env.get_env_var("FREEHAND_HOME") {
+  let dir = match @env.get_env_var("FREEHAND_HOME") {
     Some(s) => if s.length() > 0 { s } else { user_home() + "/.freehand" }
     None => user_home() + "/.freehand"
   }
+  dir
 }
 
 fn user_home() -> String {
@@ -80,7 +100,21 @@ pub async fn Store::load(self : Store) -> Json {
 
 ///|
 pub async fn Store::save(self : Store, data : Json) -> Unit {
-  write_text(self.path, data.stringify() + "\n")
+  write_private(self.path, json_python_default(data, false) + "\n", 0x180)
+}
+
+///|
+pub fn auth_base() -> String {
+  let raw = match @env.get_env_var("FREEHAND_AUTH_BASE") {
+    Some(s) => if s.length() > 0 { s } else { "https://auth.openai.com" }
+    None => "https://auth.openai.com"
+  }
+  trim_right(raw, "/")
+}
+
+fn is_terminal_refresh_error(code : String) -> Bool {
+  code == "invalid_grant" || code == "invalid_refresh_token" || code == "token_expired" ||
+    code == "refresh_token_expired" || code == "refresh_token_invalidated" || code == "refresh_token_reused"
 }
 
 ///|
@@ -166,135 +200,264 @@ pub async fn Store::home_key(self : Store, name : String) -> String? {
 ///|
 /// A valid access token for the active account, refreshing it when it is near expiry.
 pub async fn Store::access_token(self : Store, force_refresh : Bool) -> Result[String, Error] {
-  match self.active() {
-    None => Err(NeedLogin("not signed in with ChatGPT; run \"freehand login\""))
-    Some(acct) => {
-      let expires_at = match acct {
-        Json::Object(fields) => match fields.get("expires_at") {
+  let need_msg = "not signed in with ChatGPT; run \"freehand login\""
+  let acct0 = match self.active() {
+    Some(Json::Object(fields)) => fields
+    _ => return Err(NeedLogin(need_msg))
+  }
+  let rt0 = match acct0.get("refresh_token") {
+    Some(Json::String(s)) => s
+    _ => ""
+  }
+  if rt0.length() == 0 {
+    return Err(NeedLogin(need_msg))
+  }
+  let expires0 = match acct0.get("expires_at") {
+    Some(Json::Number(d, ..)) => d
+    _ => 0.0
+  }
+  let seen = match acct0.get("access_token") {
+    Some(Json::String(s)) => s
+    _ => ""
+  }
+  if !force_refresh && expires0 - REFRESH_MARGIN_S > now_ts() {
+    return if seen.length() > 0 { Ok(seen) } else { Err(NeedLogin(need_msg)) }
+  }
+  // Serialize refreshes across processes: refresh tokens rotate, and a race invalidates one of them.
+  let lockf = lock_exclusive(self.root + "/auth.lock")
+  match lockf {
+    None => Err(AuthError("token refresh failed (could not lock auth store)"))
+    Some(lock_file) => {
+      let res = try {
+        let data = self.load()
+        let active_name = match data {
+          Json::Object(fields) => match fields.get("active") {
+            Some(Json::String(s)) => s
+            _ => ""
+          }
+          _ => ""
+        }
+        let accounts = match data {
+          Json::Object(fields) => match fields.get("accounts") {
+            Some(Json::Object(a)) => a
+            _ => Map([])
+          }
+          _ => Map([])
+        }
+        let acct = match accounts.get(active_name) {
+          Some(Json::Object(a)) => a
+          _ => raise NeedLogin(need_msg)
+        }
+        let rt = match acct.get("refresh_token") {
+          Some(Json::String(s)) => s
+          _ => ""
+        }
+        if rt.length() == 0 {
+          raise NeedLogin(need_msg)
+        }
+        let cur_exp = match acct.get("expires_at") {
           Some(Json::Number(d, ..)) => d
           _ => 0.0
         }
-        _ => 0.0
-      }
-      if !force_refresh && expires_at - REFRESH_MARGIN_S > now_ts() {
-        match acct {
-          Json::Object(fields) => match fields.get("access_token") {
-            Some(Json::String(s)) => Ok(s)
-            _ => Err(NeedLogin("not signed in with ChatGPT; run \"freehand login\""))
-          }
-          _ => Err(NeedLogin("not signed in with ChatGPT; run \"freehand login\""))
-        }
-      } else {
-        let client_id = match acct {
-          Json::Object(fields) => match fields.get("client_id") {
-            Some(Json::String(s)) => s
-            _ => ""
-          }
+        let cur_token = match acct.get("access_token") {
+          Some(Json::String(s)) => s
           _ => ""
         }
-        let refresh_token = match acct {
-          Json::Object(fields) => match fields.get("refresh_token") {
-            Some(Json::String(s)) => s
-            _ => ""
-          }
-          _ => ""
-        }
-        if client_id.length() == 0 || refresh_token.length() == 0 {
-          Err(NeedLogin("not signed in with ChatGPT; run \"freehand login\""))
+        let fresh = cur_exp - REFRESH_MARGIN_S > now_ts()
+        if fresh && (!force_refresh || cur_token != seen) && cur_token.length() > 0 {
+          Ok(cur_token)
         } else {
-          match post_form("https://auth.openai.com/api/accounts/oauth/token", obj([
+          let client_id = match acct.get("client_id") {
+            Some(Json::String(s)) => s
+            _ => ""
+          }
+          if client_id.length() == 0 {
+            raise NeedLogin(need_msg)
+          }
+          let fields_json = obj([
             ("grant_type", jstrv("refresh_token")),
             ("client_id", jstrv(client_id)),
-            ("refresh_token", jstrv(refresh_token)),
+            ("refresh_token", jstrv(rt)),
             ("resource", jstrv(RESOURCE)),
-          ])) {
-            Some(token) => {
-              let access = match token {
-                Json::Object(fields) => match fields.get("access_token") {
-                  Some(Json::String(s)) => s
-                  _ => ""
-                }
-                _ => ""
-              }
-              let new_refresh = match token {
-                Json::Object(fields) => match fields.get("refresh_token") {
-                  Some(Json::String(s)) => s
-                  _ => refresh_token
-                }
-                _ => refresh_token
-              }
-              let expires_in = match token {
-                Json::Object(fields) => match fields.get("expires_in") {
-                  Some(Json::Number(d, ..)) => d
-                  _ => 0.0
-                }
-                _ => 0.0
-              }
-              match acct {
-                Json::Object(fields) => {
-                  let f2 : Map[String, Json] = Map([])
-                  for k in fields.keys() {
-                    f2[k] = fields[k]
-                  }
-                  f2["access_token"] = jstrv(access)
-                  f2["refresh_token"] = jstrv(new_refresh)
-                  f2["expires_at"] = jnum(now_ts() + expires_in)
-                  match token {
-                    Json::Object(t) => match t.get("scope") {
-                      Some(Json::String(s)) => {
-                        if s.trim().length() > 0 {
-                          f2["scopes"] = jstrv(s)
-                        }
-                      }
-                      _ => ()
+          ])
+          let raw = post_form_raw(auth_base() + "/api/accounts/oauth/token", fields_json)
+          match raw.error {
+            Some(err_text) => raise AuthError("token refresh failed (" + err_text + ")")
+            None => {
+              if raw.status >= 400 {
+                let ec = error_code(raw.body)
+                let code_s = match ec { Some(c) => c; None => "" }
+                if ec is Some(code_val) && is_terminal_refresh_error(code_s) {
+                  let acct2 : Map[String, Json] = Map([])
+                  for k in acct.keys() {
+                    if k != "access_token" && k != "refresh_token" && k != "id_token" && k != "expires_at" {
+                      acct2[k] = acct[k]
                     }
+                  }
+                  let accts2 : Map[String, Json] = Map([])
+                  for k in accounts.keys() {
+                    accts2[k] = accounts[k]
+                  }
+                  accts2[active_name] = jobj(acct2)
+                  let d2 : Map[String, Json] = Map([])
+                  match data {
+                    Json::Object(df) => { for k in df.keys() { d2[k] = df[k] } }
                     _ => ()
                   }
-                  self.save(jobj(f2))
+                  d2["accounts"] = jobj(accts2)
+                  self.save(jobj(d2))
+                  raise NeedLogin("the ChatGPT sign-in is no longer valid (" + code_val + "); run \"freehand login\"")
                 }
+                let suffix = if code_s.length() > 0 { code_s } else { "no error code" }
+                raise AuthError("token refresh failed (HTTP " + raw.status.to_string() + ", " + suffix + ")")
+              }
+              let token = match parse(raw.body.to_string_view()) {
+                Some(t) => t
+                None => raise AuthError("token refresh failed (ValueError)")
+              }
+              let access = match jget(token, "access_token") {
+                Some(Json::String(s)) if s.length() > 0 => s
+                _ => raise AuthError("token response is missing access_token")
+              }
+              let new_refresh = match jget(token, "refresh_token") {
+                Some(Json::String(s)) if s.length() > 0 => s
+                _ => raise AuthError("token response is missing refresh_token")
+              }
+              let expires_in = match jget(token, "expires_in") {
+                Some(Json::Number(d, ..)) if d > 0.0 => d
+                Some(Json::String(s)) => {
+                  match parse(s.trim().to_string_view()) {
+                    Some(Json::Number(d, ..)) if d > 0.0 => d
+                    _ => raise AuthError("token response is missing expires_in")
+                  }
+                }
+                _ => raise AuthError("token response is missing expires_in")
+              }
+              let acct3 : Map[String, Json] = Map([])
+              for k in acct.keys() {
+                acct3[k] = acct[k]
+              }
+              acct3["access_token"] = jstrv(access)
+              acct3["refresh_token"] = jstrv(new_refresh)
+              acct3["expires_at"] = jnum(now_ts() + expires_in)
+              let token_type = match jget(token, "token_type") {
+                Some(Json::String(s)) if s.length() > 0 => s
+                _ => "Bearer"
+              }
+              acct3["token_type"] = jstrv(token_type)
+              let scope_str = match jget(token, "scope") {
+                Some(Json::String(s)) => s
+                _ => ""
+              }
+              let new_scopes : Array[Json] = []
+              if scope_str.trim().length() > 0 {
+                for part in scope_str.split(" ") {
+                  if part.length() > 0 {
+                    new_scopes.push(jstrv(part.to_owned()))
+                  }
+                }
+              }
+              if new_scopes.length() > 0 {
+                let mut plan = false
+                for sc in new_scopes {
+                  match sc {
+                    Json::String(s) => if s == "chatgpt.tokens.use.direct" { plan = true }
+                    _ => ()
+                  }
+                }
+                acct3["scopes"] = jarr(new_scopes)
+                acct3["plan_usage"] = jboolv(plan)
+              }
+              match jget(token, "id_token") {
+                Some(Json::String(s)) if s.length() > 0 => acct3["id_token"] = jstrv(s)
                 _ => ()
               }
+              let accts3 : Map[String, Json] = Map([])
+              for k in accounts.keys() {
+                accts3[k] = accounts[k]
+              }
+              accts3[active_name] = jobj(acct3)
+              let d3 : Map[String, Json] = Map([])
+              match data {
+                Json::Object(df) => { for k in df.keys() { d3[k] = df[k] } }
+                _ => ()
+              }
+              d3["accounts"] = jobj(accts3)
+              self.save(jobj(d3))
               Ok(access)
             }
-            None => Err(AuthError("token refresh failed (HTTP error)"))
           }
         }
+      } catch {
+        e => Err(e)
       }
+      unlock_file(lock_file)
+      res
     }
   }
 }
 
 ///|
-/// POST an x-www-form-urlencoded body; the JSON response, or None on an error status.
-async fn post_form(url : String, fields : Json) -> Json? {
-  let mut body = ""
-  let keys : Array[String] = map_keys(as_map(fields))
-  let mut i = 0
-  while i < keys.length() {
-    if i > 0 {
-      body = body + "&"
-    }
-    body = body + url_encode(keys[i]) + "=" + url_encode(str_of_json(mgetv(as_map(fields), keys[i])))
-    i = i + 1
-  }
-  let res = http_post(url, obj([("Content-Type", jstrv("application/x-www-form-urlencoded"))]).stringify(), body, false)
-  match jget(res, "status") {
-    Some(Json::Number(d, ..)) => {
-      if d.to_int() >= 400 {
-        None
-      } else {
-        match jget(res, "body") {
-          Some(Json::String(s)) => match parse(s.to_string_view()) {
-            Some(j) => Some(j)
-            None => None
-          }
-          _ => None
+struct FormResult {
+  status : Int32
+  body : String
+  error : String?
+}
+
+async fn post_form_raw(url : String, fields : Json) -> FormResult {
+  let body = url_encode_form(as_map(fields))
+  let headers = obj([
+    ("Content-Type", jstrv("application/x-www-form-urlencoded")),
+    ("Accept", jstrv("application/json")),
+    ("User-Agent", jstrv("freehand/" + VERSION)),
+  ])
+  let res = try Ok(http_post_simple(url, headers.stringify(), body, 60000)) catch { e => Err(e) }
+  match res {
+    Err(e) => {
+      let cls = match e {
+        NeedLogin(_) => "NeedLogin"
+        AuthError(_) => "AuthError"
+        NetworkError(k, _, _) => match k {
+          Timeout => "TimeoutError"
+          Tls => "SSLError"
+          Refused | Dns | ConnectionFailed => "ConnectionError"
+          _ => "ConnectionError"
         }
+        _ => "ConnectionError"
       }
+      { status: 0, body: "", error: Some(cls) }
     }
-    _ => None
+    Ok(http_res) => {
+      let status = match jget(http_res, "status") {
+        Some(Json::Number(d, ..)) => d.to_int()
+        _ => 0
+      }
+      let text = match jget(http_res, "body") {
+        Some(Json::String(s)) => s
+        _ => ""
+      }
+      { status, body: text, error: None }
+    }
   }
 }
+
+fn url_encode_form(fields : Map[String, Json]) -> String {
+  let mut body = ""
+  let mut first = true
+  for k in fields.keys() {
+    if !first {
+      body = body + "&"
+    }
+    first = false
+    let v = match fields[k] {
+      Json::String(s) => s
+      _ => ""
+    }
+    body = body + url_encode(k) + "=" + url_encode(v)
+  }
+  body
+}
+
 
 fn url_encode(s : String) -> String {
   let mut out = ""

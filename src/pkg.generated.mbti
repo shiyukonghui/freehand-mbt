@@ -2,6 +2,7 @@
 package "freehand-mbt/freehand-mbt"
 
 import {
+  "moonbitlang/core/async/fs",
   "moonbitlang/core/async/http",
   "moonbitlang/core/json",
   "moonbitlang/core/ref",
@@ -64,7 +65,17 @@ pub const VERSION : String = "0.1.5"
 
 pub fn anthropic_add_note(Agent, String) -> Unit
 
+pub fn anthropic_cache_points(Array[Int32], Array[@json.Json]) -> Array[Int32]
+
+pub fn anthropic_complete(@json.Json) -> Bool
+
 pub fn anthropic_digest(@json.Json, Bool) -> (Array[@json.Json], Array[@json.Json], String)
+
+pub fn anthropic_from_json(@json.Json) -> @json.Json
+
+pub fn anthropic_joined_results(Array[@json.Json]) -> Array[@json.Json]
+
+pub async fn anthropic_materialize_images(Array[@json.Json], String) -> Array[@json.Json]
 
 pub fn anthropic_note(String) -> @json.Json
 
@@ -72,7 +83,9 @@ pub fn anthropic_open_calls(Array[@json.Json]) -> Array[String]
 
 pub fn anthropic_pair_calls(Array[@json.Json], String) -> (Array[@json.Json], Int32)
 
-pub fn anthropic_params(Agent) -> @json.Json
+pub async fn anthropic_params(Agent) -> @json.Json
+
+pub async fn anthropic_read_stream(Array[String], Agent) -> @json.Json
 
 pub async fn anthropic_send(Agent, String?, String) -> @json.Json
 
@@ -90,9 +103,19 @@ pub fn anthropic_user(Array[@json.Json]) -> @json.Json
 
 pub async fn api_key(String?) -> String?
 
+pub async fn append_text(String, String) -> Unit
+
+pub fn auth_base() -> String
+
+pub fn base64_encode(Bytes) -> String
+
 pub fn base_model(String) -> String
 
+pub async fn cached_pricing(String) -> @json.Json?
+
 pub fn calls_and_results(@json.Json) -> (Array[String], Array[String])
+
+pub fn char_len(String) -> Int32
 
 pub fn chat_add_note(Agent, String) -> Unit
 
@@ -136,6 +159,8 @@ pub fn check_json_reply(@json.Json, (@json.Json) -> Bool) -> @json.Json raise
 
 pub fn ci_any(String, Array[String]) -> Bool
 
+pub fn classify_net_error(String) -> NetworkKind
+
 pub async fn classify_turn_error(Agent, Int32, String, String?) -> Recovery
 
 pub fn claude_name(String) -> String
@@ -144,7 +169,7 @@ pub fn clean_block(@json.Json) -> @json.Json
 
 pub fn contains_ci(String, String) -> Bool
 
-pub fn context_tokens(Array[@json.Json], String, @json.Json, @json.Json?) -> Int32
+pub fn context_tokens(Array[@json.Json], String, String, String, @json.Json, @json.Json?) -> Int32
 
 pub fn convert(Array[@json.Json], String, String) -> Array[@json.Json]?
 
@@ -155,6 +180,8 @@ pub fn data_url(String) -> (String?, String?)
 pub fn deployment(String, @json.Json?) -> String
 
 pub fn env_all() -> String
+
+pub fn envelope_id(String) -> String
 
 pub fn error_code(String) -> String?
 
@@ -178,17 +205,43 @@ pub fn gave_up_extra(Int32, Int32, String) -> @json.Json
 
 pub fn get(String?) -> Provider
 
+pub fn has_indexed_schema_path(String) -> Bool
+
 pub fn home_dir() -> String
+
+pub async fn hooks_attach(Agent, String, String) -> Unit
+
+pub async fn hooks_config() -> @json.Json
+
+pub async fn hooks_configured(String) -> Array[(String, Double)]
+
+pub async fn hooks_post_bash(Agent, String, Int32, Double) -> Unit
+
+pub async fn hooks_pre_bash(Agent, String) -> String?
+
+pub async fn hooks_run_event(String, @json.Json, String, Bool) -> String?
+
+pub fn host_of_url(String) -> String
 
 pub async fn http_post(String, String, String, Bool) -> @json.Json
 
+pub async fn http_post_ex(String, String, String, Int32, Int32) -> @json.Json
+
+pub async fn http_post_simple(String, String, String, Int32) -> @json.Json
+
 pub fn image_input_error(String) -> Bool
 
+pub fn image_input_error_ext(String) -> Bool
+
 pub fn image_mime(String) -> String?
+
+pub fn image_rejected(Int32, String) -> Bool
 
 pub fn invalid_arguments(String, @json.Json) -> String?
 
 pub async fn is_dir(String) -> Bool
+
+pub fn is_word_char(Int32) -> Bool
 
 pub fn iter_sse(Array[String]) -> Array[(String?, String)]
 
@@ -214,6 +267,12 @@ pub fn jnumi(Int32) -> @json.Json
 
 pub fn jobj(Map[String, @json.Json]) -> @json.Json
 
+pub fn json_compact(@json.Json) -> String
+
+pub fn json_indent1(@json.Json) -> String
+
+pub fn json_python_default(@json.Json, Bool) -> String
+
 pub fn jstr(@json.Json?) -> String?
 
 pub fn jstrv(String) -> @json.Json
@@ -221,6 +280,8 @@ pub fn jstrv(String) -> @json.Json
 pub fn key_env(@json.Json, Provider) -> String?
 
 pub async fn list_dir(String) -> Array[String]
+
+pub async fn lock_exclusive(String) -> @fs.File?
 
 pub fn map_keys(Map[String, @json.Json]) -> Array[String]
 
@@ -234,7 +295,11 @@ pub fn mgetv(Map[String, @json.Json], String) -> @json.Json
 
 pub fn mistral_id(String, Map[String, String]) -> (String, Map[String, String])
 
+pub async fn mkdir_private(String) -> Unit
+
 pub async fn mkdirp(String) -> Unit
+
+pub fn network_kind_name(NetworkKind) -> String
 
 pub fn normalize_parts(Array[@json.Json]) -> Array[@json.Json]
 
@@ -280,11 +345,23 @@ pub fn prov_tool_result(Provider, String, String) -> @json.Json
 
 pub fn prov_user(Agent, Array[@json.Json]) -> @json.Json
 
+pub fn python_str(@json.Json) -> String
+
+pub fn random_jitter() -> Double
+
 pub async fn read_stdin_line() -> String?
 
 pub async fn read_stream(Array[String], Agent) -> @json.Json
 
 pub async fn read_text(String) -> String
+
+pub fn reasoning_rejected(Int32, String) -> Bool
+
+pub fn reject_code(Reject) -> String
+
+pub fn rejected_line(String, String, String) -> String
+
+pub fn rejects_transcript_edit(Int32, String, String?) -> Bool
 
 pub async fn remove_file(String) -> Unit
 
@@ -294,7 +371,7 @@ pub fn response_timeout_default(@json.Json) -> Double
 
 pub fn responses_add_note(Agent, String) -> Unit
 
-pub fn responses_body(Agent) -> @json.Json
+pub fn responses_body(Agent, Bool) -> @json.Json
 
 pub fn responses_digest(@json.Json, Bool) -> (Array[@json.Json], Array[@json.Json], String)
 
@@ -316,11 +393,17 @@ pub fn responses_tool_result(String, String) -> @json.Json
 
 pub fn responses_user(Array[@json.Json]) -> @json.Json
 
+pub fn result_line(@json.Json, String, String, Double) -> String
+
 pub fn retry_after(@json.Json?) -> Double?
+
+pub fn retry_delay(Int32) -> Double
 
 pub fn round1(Double) -> Double
 
 pub fn round6(Double) -> Double
+
+pub async fn run_shell_command(String, String, String, String, String, Int32, String, String) -> ShellCommandResult
 
 pub fn serialize(Array[@json.Json], String) -> String
 
@@ -336,6 +419,8 @@ pub fn split_lines(String) -> Array[String]
 
 pub fn split_once(String, String) -> (String, String)
 
+pub fn strip_stdin_bom(String) -> String
+
 pub fn takes_system(String) -> Bool
 
 pub fn text_of(@json.Json?) -> String
@@ -350,11 +435,27 @@ pub fn tool_specs(String) -> Array[@json.Json]
 
 pub fn trace_dir(String) -> String
 
+pub async fn try_lock_exclusive(String) -> @fs.File?
+
+pub fn unlock_file(@fs.File) -> Unit
+
 pub fn unpaired_error(String) -> Bool
 
 pub fn usage_checkpoint(Array[@json.Json], String, String, String, @json.Json) -> @json.Json
 
+pub fn utf8_decode_lossy(Bytes) -> String
+
+pub fn uuid4_hex() -> String
+
+pub fn uuid_dashed(String) -> String
+
 pub fn validate(@json.Json?) -> Result[Unit, String]
+
+pub fn verify_envelope(String, String, Int64) -> Result[Task, Reject]
+
+pub async fn which_command(String) -> String?
+
+pub async fn write_private(String, String, Int32) -> Unit
 
 pub async fn write_stderr(String) -> Unit
 
@@ -362,16 +463,24 @@ pub async fn write_stdout(String) -> Unit
 
 pub async fn write_text(String, String) -> Unit
 
+pub async fn write_text_atomic(String, String) -> Unit
+
 // Errors
 type AuthError
 
 type Cancelled
 
+type CompactionValueError
+
 type HttpError
+
+type JsonReadError
 
 type ModelError
 
 type NeedLogin
+
+type NetworkError
 
 type SessionBusy
 
@@ -410,19 +519,31 @@ pub struct Agent {
   pending_summaries : @ref.Ref[Array[String]]
   compacting : @ref.Ref[Bool]
   request_ends : @ref.Ref[Array[Int32]]
+  no_stream_options : @ref.Ref[Bool]
+  summary_override : @ref.Ref[@json.Json?]
+  pre_bash_hook : @ref.Ref[((String) -> String?)?]
+  post_bash_hook : @ref.Ref[((String, Int32, Double) -> Unit)?]
+  sleep_scale : @ref.Ref[Double]
+  hooks_enabled : @ref.Ref[Bool]
+  hook_cwd : @ref.Ref[String]
 }
 pub async fn Agent::account(Self, @json.Json) -> Unit
 pub fn Agent::append_note(Self, String) -> Unit
-pub async fn Agent::backoff(Self, Double, String, Int32, Int32?, String) -> Bool
+pub async fn Agent::backoff(Self, Double, String, Int32, Int32?, String, String, Int32?) -> Bool
 pub async fn Agent::call_model(Self) -> @json.Json
 pub fn Agent::cfg_of(Self) -> @json.Json
 pub fn Agent::check_cancel(Self) -> Unit raise
+pub async fn Agent::compact_context(Self, Bool) -> Bool
+pub fn Agent::compaction_enabled(Self) -> Bool
+pub async fn Agent::compaction_event(Self, String, @json.Json) -> Unit
+pub fn Agent::context_tokens_now(Self) -> Int32
 pub fn Agent::count_tool_call(Self, String) -> Unit
 pub async fn Agent::credentials(Self, Bool) -> (String?, String)
-pub fn Agent::failure_text(Self, Int32, String) -> String
+pub fn Agent::failure_text(Self, Int32, String, String?) -> String
 pub async fn Agent::finish(Self, String, String) -> Unit
 pub fn Agent::flush_notes(Self) -> Unit
 pub async fn Agent::gave_up(Self, Int32, String, String?) -> Error
+pub async fn Agent::handle_refusal(Self, @json.Json) -> String?
 pub async fn Agent::journal(Self, String, @json.Json) -> Unit
 pub async fn Agent::load_config(Self) -> Unit
 pub async fn Agent::load_prompt(Self) -> Unit
@@ -435,24 +556,32 @@ pub async fn Agent::on_stream(Self, String, @json.Json) -> Unit
 pub async fn Agent::outcome(Self, Bool, @json.Json) -> Unit
 pub fn Agent::prompt_of(Self) -> String
 pub async fn Agent::repair_tool_pairs(Self) -> Int32
+pub fn Agent::request_cfg(Self) -> @json.Json
+pub fn Agent::request_items(Self) -> Array[@json.Json]
+pub fn Agent::request_prompt(Self) -> String
+pub fn Agent::request_tools(Self) -> Array[@json.Json]
 pub fn Agent::retry_limit(Self, String) -> Int32
 pub async fn Agent::run(Self) -> Int32
 pub async fn Agent::run_turn(Self) -> (String, String)
 pub async fn Agent::save_meta(Self) -> Unit
 pub async fn Agent::save_transcript(Self, Bool) -> Unit
-pub async fn Agent::sending(Self, @json.Json, String) -> Unit
+pub async fn Agent::sending(Self, @json.Json, String, cache_points? : Array[Int32]) -> Unit
+pub async fn Agent::sleep_seconds(Self, Double) -> Unit
 pub async fn Agent::start(Self) -> Bool
 pub fn Agent::status_line(Self) -> String
 pub async fn Agent::sync(Self) -> Bool
 pub async fn Agent::tool_bash(Self, @json.Json, Int32) -> String
 pub fn Agent::tools_json(Self) -> @json.Json
 pub fn Agent::tools_json_items(Self) -> Array[@json.Json]
+pub fn Agent::usage_checkpoint_now(Self) -> @json.Json
 
 pub enum Decision {
   OkValue(@json.Json)
   RetryValue(Double, String)
   GiveUpValue(Error)
 }
+
+type FormResult
 
 pub struct Gate {
   gateway : Bytes
@@ -463,11 +592,34 @@ pub struct Gate {
 pub fn Gate::accept(Self, String, Int64) -> Result[Task, Reject]
 pub fn Gate::new(String, Int64) -> Self
 
+#derive(Eq)
+pub enum NetworkKind {
+  Timeout
+  Stalled
+  Refused
+  Dns
+  Tls
+  ConnectionFailed
+  Other
+}
+
 pub enum Provider {
   Responses
   Chat
   Anthropic
 }
+
+pub struct Reader {
+  blobs : Map[String, @json.Json]
+  requests : Map[Int32, @json.Json]
+  responses : Map[Int32, Array[@json.Json]]
+  edits : Array[@json.Json]
+  notes : Array[@json.Json]
+}
+pub fn Reader::body(Self, Int32) -> @json.Json? raise
+pub fn Reader::check(Self, Int32) -> Bool raise
+pub async fn Reader::new(String) -> Self
+pub fn Reader::output(Self, Int32) -> Array[@json.Json]?
 
 pub enum Recovery {
   ContinueValue
@@ -475,6 +627,8 @@ pub enum Recovery {
 }
 
 pub enum Reject {
+  UnsupportedVersion
+  UnsupportedKind
   BadJson
   MissingField
   BadTimestamp
@@ -494,6 +648,13 @@ pub struct Reminder {
 pub fn Reminder::new(() -> Double) -> Self
 pub fn Reminder::note(Self) -> String?
 pub fn Reminder::observe(Self, String) -> Unit
+
+pub struct ShellCommandResult {
+  code : Int32
+  killed : Bool
+  duration_s : Double
+  error : String?
+}
 
 pub struct SpawnResult {
   code : Int32

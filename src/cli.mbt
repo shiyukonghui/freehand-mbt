@@ -47,22 +47,39 @@ async fn main {
       None => ()
     }
   }
-  // run() raises on a failed turn and returns 0 (done) or 1 (error). FHSP v1
-  // §2/§6 require the process to finish with exactly one stdout record.
   let id = match task_identity {
     Some(tid) => tid
     None => task_id(argv, session)
   }
-  let started = now_ms()
-  let code = agent.run() catch { _ => -1 }
-  if code < 0 {
-    // No trustworthy result exists. Keep the detail generic: env and key
-    // text must never reach the terminal line.
-    write_stdout(rejected_line(id, "internal_error", "the run raised before a terminal result") + "\n")
-    exit(2)
+  // Headless hooks run from the saved workdir, like FreeHand's run_headless.
+  let hooks_cwd = match parse(read_text(session + "/config.json").to_string_view()) {
+    Some(Json::Object(cf)) => match cf.get("workdir") {
+      Some(Json::String(s)) => if s.length() > 0 { s } else { "." }
+      _ => "."
+    }
+    _ => "."
   }
-  let status = if code == 0 { "done" } else { "error" }
-  let rc : Int32 = if code == 0 { 0 } else { 3 }
+  hooks_attach(agent, session, hooks_cwd)
+  let started = now_ms()
+  let run_res = try Ok(agent.run()) catch { e => Err(e) }
+  let code = match run_res {
+    Ok(c) => c
+    Err(e) => {
+      // Protocol internal error (§6): no fabricated business rejection envelope.
+      write_stderr("freehand-mbt internal error: " + describe_error(e) + "\n")
+      exit(4)
+      4
+    }
+  }
+  let mut status = str_of_json(jgetv(agent.meta_of(), "status"))
+  if code != 0 || status != "done" {
+    status = "error"
+    agent.meta.val = set_obj_field(agent.meta_of(), "status", jstrv("error"))
+    let summary = str_of_json(jgetv(agent.meta_of(), "finish_summary"))
+    write_text_atomic(agent.h + "/log/result.md", "# error\n\n" + summary + "\n")
+    agent.save_meta()
+  }
+  let rc : Int32 = if code == 0 && status == "done" { 0 } else { 3 }
   write_stdout(result_line(agent.meta_of(), id, status, started) + "\n")
   exit(rc)
 }

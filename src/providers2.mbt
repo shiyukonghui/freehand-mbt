@@ -293,9 +293,9 @@ pub fn responses_sendable(items : Array[Json]) -> Array[Json] {
 }
 
 ///|
-pub fn responses_body(agent : Agent) -> Json {
-  let cfg = agent.cfg_of()
-  let items = responses_sendable(agent.items.val)
+pub fn responses_body(agent : Agent, plan : Bool) -> Json {
+  let cfg = agent.request_cfg()
+  let items = responses_sendable(agent.request_items())
   let stripped : Array[Json] = []
   for it in items {
     match it {
@@ -320,19 +320,32 @@ pub fn responses_body(agent : Agent) -> Json {
   }
   let pairs : Array[(String, Json)] = [
     ("model", jstrv(deployment(str_of_json(jgetv(cfg, "model")), jget(cfg, "accounts")))),
-    ("instructions", jstrv(agent.prompt_of())),
+    ("instructions", jstrv(agent.request_prompt())),
     ("input", jarr(stripped)),
-    ("tools", agent.tools_json()),
+    ("tools", jarr(agent.request_tools())),
     ("parallel_tool_calls", if bool_of_cfg(cfg, "parallel_tool_calls", true) { jboolv(true) } else { jboolv(false) }),
     ("reasoning", obj([("effort", jstrv(effort))])),
     ("store", jboolv(false)),
     ("include", jarr([jstrv("reasoning.encrypted_content")])),
-    ("stream", if bool_of_cfg(cfg, "stream", true) || agent_kind_of(agent) == "chatgpt" {
+    ("stream", if bool_of_cfg(cfg, "stream", true) || plan {
       jboolv(true)
     } else {
       jboolv(false)
     }),
   ]
+  if bool_of_cfg(cfg, "prompt_cache_key", true) {
+    let sid = match jget(agent.meta_of(), "session_id") {
+      Some(Json::String(s)) => s
+      _ => ""
+    }
+    pairs.push(("prompt_cache_key", jstrv(sid)))
+  }
+  if !plan {
+    match jget(cfg, "max_output_tokens") {
+      Some(Json::Number(d, ..)) => if d > 0.0 { pairs.push(("max_output_tokens", jnumi(d.to_int()))) }
+      _ => ()
+    }
+  }
   match jget(cfg, "service_tier") {
     Some(v) => {
       let is_null = match v {
@@ -408,9 +421,9 @@ fn agent_kind_of(agent : Agent) -> String {
 
 ///|
 pub async fn responses_send(agent : Agent, token : String?, kind : String) -> Json raise Error {
-  let cfg = agent.cfg_of()
-  let body = responses_body(agent)
-  let mut headers = obj([("Content-Type", jstrv("application/json"))])
+  let cfg = agent.request_cfg()
+  let body = responses_body(agent, kind == "chatgpt")
+  let mut headers = obj([("Content-Type", jstrv("application/json")), ("User-Agent", jstrv("freehand/" + VERSION))])
   match token {
     Some(t) => {
       let h : Map[String, Json] = Map([])
@@ -430,7 +443,7 @@ pub async fn responses_send(agent : Agent, token : String?, kind : String) -> Js
   }
   if bool_of_cfg(cfg, "prompt_cache_key", true) {
     let session_id = match jget(agent.meta_of(), "session_id") {
-      Some(Json::String(s)) => s
+      Some(Json::String(s)) => uuid_dashed(s)
       _ => ""
     }
     let h : Map[String, Json] = Map([])

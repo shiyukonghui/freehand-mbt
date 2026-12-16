@@ -42,23 +42,80 @@ pub fn per_million(inp : Double, cached : Double, write : Double, out : Double) 
 ///|
 let pricing : Map[String, Json] = build_pricing()
 
+fn price4(i : Double, c : Double, w : Double, o : Double) -> Json {
+  obj([
+    ("input", jnum(i / 1000000.0)),
+    ("cached_input", jnum(c / 1000000.0)),
+    ("cache_write", jnum(w / 1000000.0)),
+    ("output", jnum(o / 1000000.0)),
+  ])
+}
+
+fn price4_long(i : Double, c : Double, w : Double, o : Double, li : Double, lc : Double, lw : Double, lo : Double, above : Double) -> Json {
+  obj([
+    ("input", jnum(i / 1000000.0)),
+    ("cached_input", jnum(c / 1000000.0)),
+    ("cache_write", jnum(w / 1000000.0)),
+    ("output", jnum(o / 1000000.0)),
+    ("long", price4(li, lc, lw, lo)),
+    ("long_above", jnum(above)),
+  ])
+}
+
 fn build_pricing() -> Map[String, Json] {
   let m : Map[String, Json] = Map([])
-  m["gpt-6.2-astra"] = obj([("long", per_million(16, 0.80, 20, 60)), ("long_above", jnum(272000.0)), ("input", per_million(8, 0.40, 10, 40)), ("cached_input", per_million(8, 0.40, 10, 40)), ("cache_write", per_million(8, 0.40, 10, 40)), ("output", per_million(8, 0.40, 10, 40))])
-  m["gpt-6.2-sol"] = obj([("long", per_million(4, 0.20, 5, 15)), ("long_above", jnum(272000.0)), ("input", per_million(2, 0.10, 2.50, 10)), ("cached_input", per_million(2, 0.10, 2.50, 10)), ("cache_write", per_million(2, 0.10, 2.50, 10)), ("output", per_million(2, 0.10, 2.50, 10))])
-  m["gpt-6.1-sol"] = obj([("long", per_million(4, 0.20, 5, 15)), ("long_above", jnum(272000.0)), ("input", per_million(2, 0.10, 2.50, 10)), ("cached_input", per_million(2, 0.10, 2.50, 10)), ("cache_write", per_million(2, 0.10, 2.50, 10)), ("output", per_million(2, 0.10, 2.50, 10))])
-  m["gpt-6.1-terra"] = obj([("long", per_million(2, 0.10, 2.50, 7.50)), ("long_above", jnum(272000.0)), ("input", per_million(1, 0.05, 1.25, 5)), ("cached_input", per_million(1, 0.05, 1.25, 5)), ("cache_write", per_million(1, 0.05, 1.25, 5)), ("output", per_million(1, 0.05, 1.25, 5))])
-  m["gpt-6-astra"] = obj([("long", per_million(20, 2, 25, 75)), ("long_above", jnum(272000.0)), ("input", per_million(10, 1, 12.50, 50)), ("cached_input", per_million(10, 1, 12.50, 50)), ("cache_write", per_million(10, 1, 12.50, 50)), ("output", per_million(10, 1, 12.50, 50))])
-  m["gpt-6-sol"] = obj([("long", per_million(4, 0.40, 5, 15)), ("long_above", jnum(272000.0)), ("input", per_million(2, 0.20, 2.50, 10)), ("cached_input", per_million(2, 0.20, 2.50, 10)), ("cache_write", per_million(2, 0.20, 2.50, 10)), ("output", per_million(2, 0.20, 2.50, 10))])
-  m["gpt-6-luna"] = obj([("long", per_million(0.20, 0.02, 0.25, 0.75)), ("long_above", jnum(272000.0)), ("input", per_million(0.10, 0.01, 0.125, 0.50)), ("cached_input", per_million(0.10, 0.01, 0.125, 0.50)), ("cache_write", per_million(0.10, 0.01, 0.125, 0.50)), ("output", per_million(0.10, 0.01, 0.125, 0.50))])
-  m["claude-fable-5-2"] = obj([("input", per_million(8, 0.20, 10, 40)), ("cached_input", per_million(8, 0.20, 10, 40)), ("cache_write", per_million(8, 0.20, 10, 40)), ("output", per_million(8, 0.20, 10, 40))])
-  m["claude-fable-5-1"] = obj([("input", per_million(10, 0.25, 12.50, 50)), ("cached_input", per_million(10, 0.25, 12.50, 50)), ("cache_write", per_million(10, 0.25, 12.50, 50)), ("output", per_million(10, 0.25, 12.50, 50))])
-  m["claude-fable-5"] = obj([("input", per_million(10, 1, 12.50, 50)), ("cached_input", per_million(10, 1, 12.50, 50)), ("cache_write", per_million(10, 1, 12.50, 50)), ("output", per_million(10, 1, 12.50, 50))])
-  m["claude-opus-5-5"] = obj([("input", per_million(4, 0.20, 5, 20)), ("cached_input", per_million(4, 0.20, 5, 20)), ("cache_write", per_million(4, 0.20, 5, 20)), ("output", per_million(4, 0.20, 5, 20))])
-  m["claude-opus-5"] = obj([("input", per_million(5, 0.50, 6.25, 25)), ("cached_input", per_million(5, 0.50, 6.25, 25)), ("cache_write", per_million(5, 0.50, 6.25, 25)), ("output", per_million(5, 0.50, 6.25, 25))])
-  m["claude-opus-4-8"] = obj([("input", per_million(5, 0.50, 6.25, 25)), ("cached_input", per_million(5, 0.50, 6.25, 25)), ("cache_write", per_million(5, 0.50, 6.25, 25)), ("output", per_million(5, 0.50, 6.25, 25))])
-  m["claude-opus-4-7"] = obj([("input", per_million(5, 0.50, 6.25, 25)), ("cached_input", per_million(5, 0.50, 6.25, 25)), ("cache_write", per_million(5, 0.50, 6.25, 25)), ("output", per_million(5, 0.50, 6.25, 25))])
-  m["claude-opus-4-6"] = obj([("input", per_million(5, 0.50, 6.25, 25)), ("cached_input", per_million(5, 0.50, 6.25, 25)), ("cache_write", per_million(5, 0.50, 6.25, 25)), ("output", per_million(5, 0.50, 6.25, 25))])
+  m["gpt-6.2-astra"] = price4_long(8, 0.40, 10, 40, 16, 0.80, 20, 60, 272000)
+  m["gpt-6.2-sol"] = price4_long(2, 0.10, 2.50, 10, 4, 0.20, 5, 15, 272000)
+  m["gpt-6.1-sol"] = price4_long(2, 0.10, 2.50, 10, 4, 0.20, 5, 15, 272000)
+  m["gpt-6.1-terra"] = price4_long(1, 0.05, 1.25, 5, 2, 0.10, 2.50, 7.50, 272000)
+  m["gpt-6-astra"] = price4_long(10, 1, 12.50, 50, 20, 2, 25, 75, 272000)
+  m["gpt-6-sol"] = price4_long(2, 0.20, 2.50, 10, 4, 0.40, 5, 15, 272000)
+  m["gpt-6-luna"] = price4_long(0.10, 0.01, 0.125, 0.50, 0.20, 0.02, 0.25, 0.75, 272000)
+  m["gpt-5.6-sol"] = price4_long(4, 0.40, 5, 20, 8, 0.80, 10, 30, 272000)
+  m["gpt-5.6-terra"] = price4_long(2, 0.20, 2.50, 12, 4, 0.40, 5, 18, 272000)
+  m["gpt-5.6-luna"] = price4_long(0.20, 0.02, 0.25, 1.20, 0.40, 0.04, 0.50, 1.80, 272000)
+  m["claude-fable-5-2"] = price4(8, 0.20, 10, 40)
+  m["claude-fable-5-1"] = price4(10, 0.25, 12.50, 50)
+  m["claude-fable-5"] = price4(10, 1, 12.50, 50)
+  m["claude-opus-5-5"] = price4(4, 0.20, 5, 20)
+  m["claude-opus-5"] = price4(5, 0.50, 6.25, 25)
+  m["claude-opus-4-8"] = price4(5, 0.50, 6.25, 25)
+  m["claude-opus-4-7"] = price4(5, 0.50, 6.25, 25)
+  m["claude-opus-4-6"] = price4(5, 0.50, 6.25, 25)
+  m["claude-sonnet-4-6"] = price4(3, 0.30, 3.75, 15)
+  m["claude-sonnet-5-5"] = price4(2, 0.20, 2.50, 10)
+  m["claude-sonnet-5"] = price4(2, 0.20, 2.50, 10)
+  m["claude-haiku-5-5"] = price4_long(0.10, 0.01, 0.125, 0.50, 0.50, 0.05, 0.625, 2.50, 100000)
+  m["claude-haiku-4-5"] = price4(1, 0.10, 1.25, 5)
+  m["claude-sonnet-4-5"] = price4(3, 0.30, 3.75, 15)
+  m["claude-opus-4-5"] = price4(5, 0.50, 6.25, 25)
+  m["gemini-4-neon"] = price4(3.00, 0.15, 3.00, 15.00)
+  m["gemini-4-hydrogen"] = price4(1.50, 0.075, 1.50, 7.50)
+  m["gemini-4-carbon"] = price4(2.00, 0.10, 2.00, 10.00)
+  m["gemini-4-argon"] = price4(2.00, 0.10, 2.00, 10.00)
+  m["gemini-2.5-pro"] = price4_long(1.25, 0.125, 1.25, 10, 2.50, 0.25, 2.50, 15, 200000)
+  m["gemini-2.5-flash"] = price4(0.30, 0.03, 0.30, 2.50)
+  m["gemini-2.5-flash-lite"] = price4(0.10, 0.01, 0.10, 0.40)
+  m["deepseek-v4-pro"] = price4(0.66, 0.022, 0.66, 1.98)
+  m["deepseek-v4.1-flash"] = price4(0.15, 0.003, 0.15, 0.60)
+  m["deepseek-v4-flash"] = price4(0.15, 0.003, 0.15, 0.60)
+  m["deepseek-chat"] = price4(0.28, 0.028, 0.28, 0.42)
+  m["deepseek-reasoner"] = price4(0.28, 0.028, 0.28, 0.42)
+  m["kimi-k3.1-pro"] = price4(2.00, 0.20, 2.00, 10.00)
+  m["kimi-k3"] = price4(2.00, 0.20, 3.00, 10.00)
+  m["kimi-k2.7-code"] = price4(0.60, 0.10, 0.60, 3.50)
+  m["kimi-k2.6"] = price4(0.60, 0.10, 0.60, 3.00)
+  m["qwen3.8-max"] = price4(2.00, 0.25, 2.50, 6.00)
+  m["qwen3.8-flash"] = price4(0.15, 0.016, 0.20, 0.47)
+  m["glm-5.3"] = price4(1.40, 0.26, 1.40, 4.40)
+  m["glm-5"] = price4(1.00, 0.20, 1.00, 3.20)
+  m["glm-4.7"] = price4(0.60, 0.11, 0.60, 2.20)
+  m["minimax-m3"] = price4_long(0.30, 0.06, 0.30, 1.20, 0.60, 0.12, 0.60, 2.40, 512000)
+  m["minimax-m3.1-flash"] = price4(0.15, 0.015, 0.15, 0.60)
+  m["mistral-large-4"] = price4(0.70, 0.07, 0.70, 2.10)
+  m["gpt-oss-120b"] = price4(0.15, 0.075, 0.15, 0.60)
+  m["grok-4.7"] = price4_long(2.00, 0.50, 2.00, 6.00, 4.00, 1.00, 4.00, 12.00, 200000)
+  m["grok-4"] = price4(3.00, 0.75, 3.00, 15.00)
   m
 }
 
@@ -137,6 +194,13 @@ pub struct Agent {
   pending_summaries : Ref[Array[String]]
   compacting : Ref[Bool]
   request_ends : Ref[Array[Int32]]
+  no_stream_options : Ref[Bool]
+  summary_override : Ref[Json?]
+  pre_bash_hook : Ref[((String) -> String?)?]
+  post_bash_hook : Ref[((String, Int32, Double) -> Unit)?]
+  sleep_scale : Ref[Double]
+  hooks_enabled : Ref[Bool]
+  hook_cwd : Ref[String]
 }
 
 ///|
@@ -175,6 +239,13 @@ pub async fn Agent::new(root : String) -> Agent {
     pending_summaries: { val: [] },
     compacting: { val: false },
     request_ends: { val: [] },
+    no_stream_options: { val: false },
+    summary_override: { val: None },
+    pre_bash_hook: { val: None },
+    post_bash_hook: { val: None },
+    sleep_scale: { val: 1.0 },
+    hooks_enabled: { val: false },
+    hook_cwd: { val: "." },
   }
 }
 
@@ -259,6 +330,50 @@ fn default_config() -> Json {
 }
 
 ///|
+pub fn Agent::request_cfg(self : Agent) -> Json {
+  match self.summary_override.val {
+    Some(Json::Object(fields)) => match fields.get("cfg") {
+      Some(v) => v
+      None => self.cfg.val
+    }
+    _ => self.cfg.val
+  }
+}
+
+///|
+pub fn Agent::request_items(self : Agent) -> Array[Json] {
+  match self.summary_override.val {
+    Some(Json::Object(fields)) => match fields.get("items") {
+      Some(Json::Array(items)) => items
+      _ => self.items.val
+    }
+    _ => self.items.val
+  }
+}
+
+///|
+pub fn Agent::request_prompt(self : Agent) -> String {
+  match self.summary_override.val {
+    Some(Json::Object(fields)) => match fields.get("prompt") {
+      Some(Json::String(s)) => s
+      _ => self.prompt.val
+    }
+    _ => self.prompt.val
+  }
+}
+
+///|
+pub fn Agent::request_tools(self : Agent) -> Array[Json] {
+  match self.summary_override.val {
+    Some(Json::Object(fields)) => match fields.get("tools") {
+      Some(Json::Array(items)) => items
+      _ => []
+    }
+    _ => tool_specs(self.user)
+  }
+}
+
+///|
 pub fn Agent::cfg_of(self : Agent) -> Json {
   self.cfg.val
 }
@@ -294,12 +409,24 @@ pub async fn Agent::log(self : Agent, msg : String) -> Unit {
   }
 }
 
-fn time_str() -> String {
-  let secs = now_ts().to_int()
-  let h = (secs / 3600) % 24
-  let m = (secs / 60) % 60
-  let s = secs % 60
-  pad2((h / 1).to_string()) + ":" + pad2((m / 1).to_string()) + ":" + pad2((s / 1).to_string())
+extern "c" fn fh_local_hms_ffi(sec : Double) -> Int32 = "fh_local_hms"
+
+pub fn time_str() -> String {
+  let secs = now_ts()
+  let packed = fh_local_hms_ffi(secs)
+  if packed >= 0 {
+    let h = packed / 10000
+    let m = (packed / 100) % 100
+    let s = packed % 100
+    pad2(h.to_string()) + ":" + pad2(m.to_string()) + ":" + pad2(s.to_string())
+  } else {
+    // Fallback should not happen; keep a valid clock string if the C localtime call fails.
+    let total = secs.to_int()
+    let h = (total / 3600) % 24
+    let m = (total / 60) % 60
+    let s = total % 60
+    pad2(h.to_string()) + ":" + pad2(m.to_string()) + ":" + pad2(s.to_string())
+  }
 }
 
 fn pad2(s : String) -> String {
@@ -384,13 +511,19 @@ pub async fn Agent::load_config(self : Agent) -> Unit {
   match parse(raw.to_string_view()) {
     Some(Json::Object(data)) => {
       match validate(mget(data, "compaction")) {
-        Err(msg) => self.append_note("[harness] compaction settings are invalid (" + msg + "); the defaults stay in effect.")
+        Err(msg) => {
+          self.append_note("[harness] config.json is not valid JSON (compaction: " + msg + "); the previous settings stay in effect.")
+          return
+        }
         Ok(_) => ()
       }
       match mget(data, "progress_updates") {
         Some(Json::True) => ()
         Some(Json::False) => ()
-        Some(_) => self.append_note("[harness] progress_updates must be true or false; the previous setting stays in effect.")
+        Some(_) => {
+          self.append_note("[harness] config.json is not valid JSON (progress_updates must be true or false); the previous settings stay in effect.")
+          return
+        }
         None => ()
       }
       let cfg : Map[String, Json] = Map([])
@@ -469,6 +602,7 @@ pub async fn Agent::repair_tool_pairs(self : Agent) -> Int32 {
     self.append_note("[harness] " + added.to_string() + " tool call(s) had no result because the agent process stopped before they returned; each got an error result. Re-run them if still needed.")
     self.journal("tool_result_repair", obj([("added", jnum(added.to_double()))]))
     self.save_transcript(true)
+    self.save_meta()
   }
   added
 }
@@ -476,14 +610,37 @@ pub async fn Agent::repair_tool_pairs(self : Agent) -> Int32 {
 ///|
 pub async fn Agent::save_transcript(self : Agent, good : Bool) -> Unit {
   let path = self.h + "/transcript.json"
-  let raw = jarr(self.items.val).stringify() + "\n"
-  write_text(path, raw)
+  self.meta.val = set_obj_field(self.meta.val, "transcript_edit_pending", jboolv(self.edited_pending.val))
+  let raw = "{\n \"items\": " + json_python_default(jarr(self.items.val), false) + "\n}\n"
+  write_text_atomic(path, raw)
   self.saved_bytes.val = raw.length().to_int()
   self.transcript_sha.val = sha256_hex(@utf8.encode(raw))
   self.saved_len.val = self.items.val.length()
   self.meta.val = set_obj_field(self.meta.val, "transcript_sha", jstrv(self.transcript_sha.val))
   if good && !self.edited_pending.val {
-    write_text(self.state_dir + "/transcript.last_good.json", raw)
+    write_text_atomic(self.state_dir + "/transcript.last_good.json", raw)
+  }
+}
+
+fn parse_transcript_items(raw : String) -> Array[Json]? {
+  let parsed = match parse(raw.to_string_view()) {
+    Some(Json::Object(data)) => match data.get("items") {
+      Some(Json::Array(items)) => Some(items)
+      _ => None
+    }
+    _ => None
+  }
+  match parsed {
+    None => None
+    Some(items) => {
+      for it in items {
+        match it {
+          Json::Object(_) => ()
+          _ => return None
+        }
+      }
+      Some(items)
+    }
   }
 }
 
@@ -503,15 +660,7 @@ pub async fn Agent::load_transcript_if_edited(self : Agent, when : String) -> Un
     tail.push(self.items.val[i])
     i = i + 1
   }
-  let parsed = match parse(raw.to_string_view()) {
-    Some(Json::Object(data)) => match data.get("items") {
-      Some(Json::Array(items)) => Some(items)
-      _ => None
-    }
-    Some(Json::Array(items)) => Some(items)
-    _ => None
-  }
-  match parsed {
+  match parse_transcript_items(raw) {
     None => {
       self.append_note("[harness] transcript.json was edited but could not be loaded; the previous transcript is used.")
       self.transcript_sha.val = sha256_hex(@utf8.encode(raw))
@@ -521,7 +670,7 @@ pub async fn Agent::load_transcript_if_edited(self : Agent, when : String) -> Un
       let before = self.saved_len.val
       let old : Array[Json] = []
       let mut i = 0
-      while i < before {
+      while i < before && i < self.items.val.length() {
         old.push(self.items.val[i])
         i = i + 1
       }
@@ -540,14 +689,19 @@ pub async fn Agent::load_transcript_if_edited(self : Agent, when : String) -> Un
       let kept = if tail.length() > 0 { "; the " + tail.length().to_string() + " items of the current turn were appended after them" } else { "" }
       self.append_note("[harness] loaded your edited transcript.json (" + before.to_string() + " -> " + items.length().to_string() + " items" + kept + ").")
       let t0 = if self.context_est.val >= 0 { self.context_est.val } else { json_number_of(jget(self.meta.val, "last_context_tokens")) }
-      let (t1, _, _) = estimate_tokens(t0, old, items)
+      let (t1, i0, i1) = estimate_tokens(t0, old, items)
       self.context_est.val = t1
       self.journal("transcript_edit", obj([
         ("when", jstrv(when)),
         ("items_before", jnum(before.to_double())),
         ("items_after", jnum(items.length().to_double())),
         ("tail", jnum(tail.length().to_double())),
-        ("tokens_after_est", jnum(t1.to_double())),
+        ("bytes_before", jnum(self.saved_bytes.val.to_double())),
+        ("bytes_after", jnum(raw.length().to_double())),
+        ("tokens_before", if t0 > 0 { jnum(t0.to_double()) } else { jnullv() }),
+        ("tokens_after_est", if t1 >= 0 { jnum(t1.to_double()) } else { jnullv() }),
+        ("images_before", jnum(i0.to_double())),
+        ("images_after", jnum(i1.to_double())),
       ]))
     }
   }
@@ -688,11 +842,14 @@ async fn read_json_opt(path : String) -> Json? {
 ///|
 pub async fn Agent::save_meta(self : Agent) -> Unit {
   let t0 = match self.meta.val {
-    Json::Object(fields) => json_number_of(fields.get("t0"))
-    _ => 0
+    Json::Object(fields) => match fields.get("t0") {
+      Some(Json::Number(d, ..)) => d
+      _ => 0.0
+    }
+    _ => 0.0
   }
-  self.meta.val = set_obj_field(self.meta.val, "elapsed_s", jnum(round1(now_ts() - t0.to_double())))
-  write_text(self.state_dir + "/meta.json", self.meta.val.stringify() + "\n")
+  self.meta.val = set_obj_field(self.meta.val, "elapsed_s", jnum(round1(now_ts() - t0)))
+  write_text_atomic(self.state_dir + "/meta.json", json_python_default(self.meta.val, false) + "\n")
 }
 
 ///|
@@ -728,17 +885,11 @@ pub async fn Agent::load_state(self : Agent) -> Bool {
       }
       let raw = read_text(self.h + "/transcript.json")
       if raw.length() > 0 {
-        let loaded = match parse(raw.to_string_view()) {
-          Some(Json::Object(data)) => match data.get("items") {
-            Some(Json::Array(items)) => Some(items)
-            _ => None
-          }
-          _ => None
-        }
-        match loaded {
+        match parse_transcript_items(raw) {
           Some(items) => {
             self.items.val = items
             self.transcript_sha.val = sha256_hex(@utf8.encode(raw))
+            self.saved_bytes.val = raw.length().to_int()
           }
           None => load_last_good(self)
         }
@@ -754,14 +905,72 @@ async fn load_last_good(agent : Agent) -> Unit {
   if raw.length() == 0 {
     return
   }
-  match parse(raw.to_string_view()) {
-    Some(Json::Object(data)) => match data.get("items") {
-      Some(Json::Array(items)) => agent.items.val = items
-      _ => ()
-    }
-    _ => ()
+  match parse_transcript_items(raw) {
+    Some(items) => agent.items.val = items
+    None => ()
   }
   agent.transcript_sha.val = ""
+}
+
+fn json_double_of_opt(j : Json?) -> Double {
+  match j {
+    Some(Json::Number(d, ..)) => d
+    _ => 0.0
+  }
+}
+
+fn meta_double(agent : Agent, key : String) -> Double {
+  match agent.meta.val {
+    Json::Object(fields) => json_double_of_opt(fields.get(key))
+    _ => 0.0
+  }
+}
+
+fn meta_add_double(agent : Agent, key : String, delta : Double) -> Unit {
+  meta_set(agent, key, jnum(meta_double(agent, key) + delta))
+}
+
+///|
+pub async fn cached_pricing(model : String) -> Json? {
+  let raw = read_text(home_dir() + "/models.json")
+  if raw.length() == 0 {
+    return None
+  }
+  let data = match parse(raw.to_string_view()) {
+    Some(Json::Object(fields)) => Some(fields)
+    _ => None
+  }
+  let models = match data {
+    Some(df) => match df.get("models") {
+      Some(Json::Object(m)) => Some(m)
+      _ => None
+    }
+    None => None
+  }
+  match models {
+    None => None
+    Some(ms) => {
+      let bm = base_model(model)
+      let keys : Array[String] = [model, bm, bm.to_lower()]
+      for key in keys {
+        match ms.get(key) {
+          Some(Json::Object(entry)) => match entry.get("pricing") {
+            Some(Json::Object(_) as pr) => return Some(pr)
+            _ => ()
+          }
+          _ => ()
+        }
+      }
+      None
+    }
+  }
+}
+
+fn rate_num(rate : Map[String, Json], key : String, default : Double) -> Double {
+  match rate.get(key) {
+    Some(Json::Number(d, ..)) => d
+    _ => default
+  }
 }
 
 ///|
@@ -787,98 +996,94 @@ pub async fn Agent::account(self : Agent, resp : Json) -> Unit {
     _ => Map([])
   }
   let reasoning = json_number_of_opt(out_details.get("reasoning_tokens"))
-  let priced = str_of_json(jgetv(self.cfg.val, "model"))
-  let pr = match jget(self.cfg.val, "pricing_per_token") {
-    Some(p) => Some(p)
-    _ => pricing.get(base_model(priced))
+  let cfg = self.cfg.val
+  let priced = str_of_json(jgetv(cfg, "model"))
+  let explicit_pr = match jget(cfg, "pricing_per_token") {
+    Some(Json::Object(_) as p) => Some(p)
+    _ => None
   }
-  let model_calls_add = 1.0
-  let input_add = inp.to_double()
-  let cached_add = cached.to_double()
-  let written_add = written.to_double()
-  let output_add = out.to_double()
-  let reasoning_add = reasoning.to_double()
+  let pr : Json? = match explicit_pr {
+    Some(p) => Some(p)
+    None => match pricing.get(base_model(priced)) {
+      Some(p) => Some(p)
+      None => cached_pricing(priced)
+    }
+  }
+  let reported_cost = json_double_of_opt(usage.get("cost_usd"))
+  let has_reported = match usage.get("cost_usd") {
+    Some(Json::Number(_)) => true
+    _ => false
+  }
+  let mut cost = 0.0
+  let mut has_cost = false
   match pr {
     Some(r) => {
-      let use_long = match r {
-        Json::Object(fields) => match fields.get("long") {
-          Some(_) => inp > json_number_of_opt(fields.get("long_above"))
-          _ => false
+      let fields = match r {
+        Json::Object(f) => f
+        _ => Map([])
+      }
+      let long_rate = match fields.get("long") {
+        Some(Json::Object(lf)) => {
+          let above = match fields.get("long_above") {
+            Some(Json::Number(d, ..)) => d.to_int()
+            _ => LONG_CONTEXT_ABOVE
+          }
+          if inp > above { Some(lf) } else { None }
         }
-        _ => false
-      }
-      let rate = match r {
-        Json::Object(fields) => if use_long { fields.get("long") } else { Some(jobj(fields)) }
         _ => None
       }
-      let plain = if inp - cached - written < 0 { 0 } else { inp - cached - written }
-      let rate_in = json_number_of_opt(match rate {
-        Some(Json::Object(f)) => f.get("input")
-        _ => None
-      })
-      let rate_cached = json_number_of_opt(match rate {
-        Some(Json::Object(f)) => f.get("cached_input")
-        _ => None
-      })
-      let rate_write = json_number_of_opt(match rate {
-        Some(Json::Object(f)) => f.get("cache_write")
-        _ => None
-      })
-      let rate_out = json_number_of_opt(match rate {
-        Some(Json::Object(f)) => f.get("output")
-        _ => None
-      })
-      let write_rate = if rate_write == 0 { rate_in } else { rate_write }
-      let term1 = plain.to_double() * rate_in.to_double()
-      let term2 = cached.to_double() * rate_cached.to_double()
-      let term3 = written.to_double() * write_rate.to_double()
-      let term4 = out.to_double() * rate_out.to_double()
-      let cost = term1 + term2 + term3 + term4
-      let cost_usd = cost / 1000000.0
-      meta_set(self, "model_calls", jnumi(json_number_of(jget(self.meta.val, "model_calls")) + model_calls_add.to_int()))
-      meta_set(self, "input_tokens", jnumi(json_number_of(jget(self.meta.val, "input_tokens")) + inp))
-      meta_set(self, "cached_tokens", jnumi(json_number_of(jget(self.meta.val, "cached_tokens")) + cached))
-      meta_set(self, "cache_write_tokens", jnumi(json_number_of(jget(self.meta.val, "cache_write_tokens")) + written))
-      meta_set(self, "output_tokens", jnumi(json_number_of(jget(self.meta.val, "output_tokens")) + out))
-      meta_set(self, "reasoning_tokens", jnumi(json_number_of(jget(self.meta.val, "reasoning_tokens")) + reasoning))
-      meta_set(self, "cost_usd", jnum(round6(json_number_of(jget(self.meta.val, "cost_usd")).to_double() + cost_usd)))
-      meta_set(self, "last_context_tokens", jnum(inp.to_double()))
-      self.context_est.val = -1
-      self.journal("model_call", obj([
-        ("request", jnum(self.req.val.to_double())),
-        ("input_tokens", jnum(input_add)),
-        ("cached_tokens", jnum(cached_add)),
-        ("output_tokens", jnum(output_add)),
-        ("cost_usd", jnum(cost_usd)),
-      ]))
+      let rate = match long_rate {
+        Some(lf) => lf
+        None => fields
+      }
+      let r_in = rate_num(rate, "input", 0.0)
+      let r_cached = rate_num(rate, "cached_input", 0.0)
+      let r_write = rate_num(rate, "cache_write", r_in)
+      let r_out = rate_num(rate, "output", 0.0)
+      let plain_i = if inp - cached - written < 0 { 0 } else { inp - cached - written }
+      cost = plain_i.to_double() * r_in + cached.to_double() * r_cached + written.to_double() * r_write + out.to_double() * r_out
+      has_cost = true
     }
-    None => match resp {
-      Json::Object(fields) => match fields.get("cost_usd") {
-        Some(Json::Number(d, ..)) => {
-          meta_set(self, "model_calls", jnumi(json_number_of(jget(self.meta.val, "model_calls")) + model_calls_add.to_int()))
-          meta_set(self, "input_tokens", jnumi(json_number_of(jget(self.meta.val, "input_tokens")) + inp))
-          meta_set(self, "cached_tokens", jnumi(json_number_of(jget(self.meta.val, "cached_tokens")) + cached))
-          meta_set(self, "cache_write_tokens", jnumi(json_number_of(jget(self.meta.val, "cache_write_tokens")) + written))
-          meta_set(self, "output_tokens", jnumi(json_number_of(jget(self.meta.val, "output_tokens")) + out))
-          meta_set(self, "reasoning_tokens", jnumi(json_number_of(jget(self.meta.val, "reasoning_tokens")) + reasoning))
-          meta_set(self, "cost_usd", jnum(round6(json_number_of(jget(self.meta.val, "cost_usd")).to_double() + d)))
-          meta_set(self, "last_context_tokens", jnum(inp.to_double()))
-          meta_set(self, "cost_known", jboolv(true))
-          self.context_est.val = -1
-        }
-        _ => {
-          meta_set(self, "model_calls", jnumi(json_number_of(jget(self.meta.val, "model_calls")) + model_calls_add.to_int()))
-          meta_set(self, "input_tokens", jnumi(json_number_of(jget(self.meta.val, "input_tokens")) + inp))
-          meta_set(self, "cached_tokens", jnumi(json_number_of(jget(self.meta.val, "cached_tokens")) + cached))
-          meta_set(self, "cache_write_tokens", jnumi(json_number_of(jget(self.meta.val, "cache_write_tokens")) + written))
-          meta_set(self, "output_tokens", jnumi(json_number_of(jget(self.meta.val, "output_tokens")) + out))
-          meta_set(self, "reasoning_tokens", jnumi(json_number_of(jget(self.meta.val, "reasoning_tokens")) + reasoning))
-          meta_set(self, "cost_known", jboolv(false))
-        }
+    None => {
+      if has_reported {
+        cost = reported_cost
+        has_cost = true
+      } else {
+        meta_set(self, "cost_known", jboolv(false))
       }
-      _ => ()
     }
   }
+  meta_add_double(self, "model_calls", 1.0)
+  meta_add_double(self, "input_tokens", inp.to_double())
+  meta_add_double(self, "cached_tokens", cached.to_double())
+  meta_add_double(self, "cache_write_tokens", written.to_double())
+  meta_add_double(self, "output_tokens", out.to_double())
+  meta_add_double(self, "reasoning_tokens", reasoning.to_double())
+  if has_cost {
+    meta_set(self, "cost_usd", jnum(round6(meta_double(self, "cost_usd") + cost)))
+  }
+  meta_set(self, "last_context_tokens", jnum(inp.to_double()))
+  self.context_est.val = -1
+  let latency = json_double_of_opt(jget(resp, "_latency_s"))
+  meta_add_double(self, "model_latency_s", latency)
+  let jpairs : Array[(String, Json)] = [
+    ("request", jnum(self.req.val.to_double())),
+    ("model", json_option(jget(resp, "model"))),
+    ("request_model", jstrv(priced)),
+  ]
+  if self.compacting.val {
+    jpairs.push(("purpose", jstrv("compaction")))
+  }
+  jpairs.push(("status", json_option(jget(resp, "status"))))
+  jpairs.push(("input_tokens", jnum(inp.to_double())))
+  jpairs.push(("cached_tokens", jnum(cached.to_double())))
+  jpairs.push(("cache_write_tokens", jnum(written.to_double())))
+  jpairs.push(("output_tokens", jnum(out.to_double())))
+  jpairs.push(("reasoning_tokens", jnum(reasoning.to_double())))
+  jpairs.push(("cost_usd", if has_cost { jnum(round6(cost)) } else { jnullv() }))
+  jpairs.push(("latency_s", jnum(round1(latency))))
+  jpairs.push(("incomplete", json_option(jget(resp, "incomplete_details"))))
+  self.journal("model_call", obj(jpairs))
 }
 
 ///|
@@ -889,7 +1094,7 @@ pub async fn Agent::credentials(self : Agent, force_refresh : Bool) -> (String?,
     _ => "auto"
   }
   if mode == "google" {
-    return (None, "google")
+    raise NeedLogin("auth=google requires Google Application Default Credentials, which is not ported to freehand-mbt; use an API key or a gateway")
   }
   if plan_signs(self.cfg.val) {
     match Store::new(None).access_token(force_refresh) {
@@ -912,12 +1117,15 @@ pub async fn Agent::credentials(self : Agent, force_refresh : Bool) -> (String?,
 ///|
 /// Whether the ChatGPT sign-in signs this config calls.
 pub async fn plan_signs(cfg : Json) -> Bool {
-  match jget(cfg, "provider") {
-    Some(Json::String(p)) => if p != RESPONSES { return false }
-    _ => ()
+  let provider = match jget(cfg, "provider") {
+    Some(Json::String(p)) => if p.length() > 0 { p } else { RESPONSES }
+    _ => RESPONSES
+  }
+  if provider != RESPONSES {
+    return false
   }
   let mode = match jget(cfg, "auth") {
-    Some(Json::String(s)) => s
+    Some(Json::String(s)) => if s.length() > 0 { s } else { "auto" }
     _ => "auto"
   }
   if mode != "auto" {
@@ -933,7 +1141,7 @@ pub async fn plan_signs(cfg : Json) -> Bool {
   }
   match jget(cfg, "api_key_env") {
     Some(Json::String(env)) => {
-      if env != "OPENAI_API_KEY" {
+      if env.length() > 0 && env != "OPENAI_API_KEY" {
         match api_key(Some(env)) {
           Some(_) => return false
           None => ()
@@ -966,14 +1174,25 @@ pub fn Agent::retry_limit(self : Agent, key : String) -> Int32 {
 }
 
 ///|
+pub async fn Agent::sleep_seconds(self : Agent, secs : Double) -> Unit raise Error {
+  let ms = (secs * 1000.0 * self.sleep_scale.val).to_int()
+  if ms > 0 {
+    @async.sleep(ms)
+  }
+  self.check_cancel()
+}
+
+///|
 pub async fn Agent::backoff(
   self : Agent,
   wait : Double,
   reason : String,
   attempt : Int32,
   status : Int32?,
+  detail : String,
   layer : String,
-) -> Bool {
+  max_retries : Int32?,
+) -> Bool raise Error {
   match jget(self.cfg.val, "retry_budget_s") {
     Some(Json::Number(d, ..)) => {
       let budget = d
@@ -984,17 +1203,22 @@ pub async fn Agent::backoff(
     _ => ()
   }
   self.log("model call failed (" + reason + "); retrying in " + wait.to_string() + "s (" + layer + " retry " + (attempt + 1).to_string() + ")")
+  self.sleep_seconds(wait)
   self.retry_waited.val = self.retry_waited.val + wait
   if status == Some(429) || (status is Some(v) && v >= 500) {
     meta_set(self, "throttle_waits", jnumi(json_number_of(jget(self.meta.val, "throttle_waits")) + 1))
-    meta_set(self, "throttle_wait_s", jnum(json_number_of(jget(self.meta.val, "throttle_wait_s")).to_double() + wait))
+    meta_add_double(self, "throttle_wait_s", wait)
   }
   true
 }
 
 ///|
-pub async fn Agent::sending(self : Agent, body : Json, key : String) -> Unit {
-  self.req.val = self.trace.request(body, key, json_turn_of(self), None)
+pub async fn Agent::sending(self : Agent, body : Json, key : String, cache_points? : Array[Int32]) -> Unit {
+  let pts = match cache_points {
+    Some(p) => Some(p)
+    None => None
+  }
+  self.req.val = self.trace.request(body, key, json_turn_of(self), pts)
 }
 
 ///|
