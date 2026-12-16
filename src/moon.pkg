@@ -10,6 +10,7 @@ import {
   "moonbitlang/core/async/stdio",
   "moonbitlang/core/async/http",
   "moonbitlang/core/async/socket",
+  "moonbitlang/core/string",
 }
 
 supported_targets = "-all+native"

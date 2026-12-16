@@ -6,6 +6,19 @@ async fn main {
   let session = flag_value(argv, "session", ".")
   mkdirp(session)
   let agent = Agent::new(session)
+  // Read-only progress viewer: `--web PORT` serves the session files without running a task.
+  match flag_value_opt(argv, "web") {
+    Some(raw_port) => {
+      let port = @string.parse_int(raw_port) catch { _ => -1 }
+      if port < 1 || port > 65535 {
+        write_stderr("freehand-mbt: --web needs a port between 1 and 65535\n")
+        exit(2)
+      }
+      serve_progress_web(session, port)
+      return
+    }
+    None => ()
+  }
   // FHSP v1 §1/§3: the scheduler sends the signed task as one stdin line and
   // never through argv. --task stays as a fallback for unwrapped local runs.
   let mut task_text : String? = None
