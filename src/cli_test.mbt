@@ -855,12 +855,14 @@ async test "status line: the meta counts are printed as they are" {
   // The exact meta of the fmb12 run whose log showed inflated numbers and a phantom price.
   agent.meta.val = obj([
     ("turn", jnum(1.0)),
+    ("max_turns", jnum(3.0)),
+    ("turns_remaining", jnum(2.0)),
     ("model_calls", jnum(1.0)),
     ("input_tokens", jnum(722.0)),
     ("cached_tokens", jnum(0.0)),
     ("output_tokens", jnum(33.0)),
     ("reasoning_tokens", jnum(28.0)),
-    ("cost_usd", jnum(0.0)),
+    ("cost_usd", jnum(12.34)),
     ("last_context_tokens", jnum(722.0)),
     ("cost_known", jboolv(true)),
   ])
@@ -868,8 +870,64 @@ async test "status line: the meta counts are printed as they are" {
   // Grouping or scaling these counts is what put 555050 in the log and the model's context.
   assert_eq(line.contains("context 722 tokens"), true)
   assert_eq(line.contains("total in 722 (cached 0) out 33"), true)
-  // cost_known stays true, so Python's status line shows $0.00.
-  assert_eq(line.contains(" | $0.00 | "), true)
+  assert_eq(line.contains("turns left 2"), true)
+  // Cost is no longer surfaced to the model or logs.
+  assert_eq(line.contains("$"), false)
+  assert_eq(line.contains("cost"), false)
+}
+
+///|
+async test "status line: unlimited turns and fallback to config budget" {
+  let agent = Agent::new(test_temp("status-line-unlimited"))
+  agent.cfg.val = obj([("max_turns", jnum(0.0))])
+  agent.meta.val = obj([
+    ("turn", jnum(1.0)),
+    ("last_context_tokens", jnum(10.0)),
+    ("turns_remaining", jnullv()),
+  ])
+  let line = agent.status_line()
+  assert_eq(line.contains("turns left unlimited"), true)
+  assert_eq(line.contains("$"), false)
+
+  // Default config max_turns is 200; without persisted budget meta the
+  // status line falls back to config max_turns - turn.
+  let agent2 = Agent::new(test_temp("status-line-config-default"))
+  agent2.meta.val = obj([
+    ("turn", jnum(1.0)),
+    ("last_context_tokens", jnum(10.0)),
+  ])
+  assert_eq(agent2.status_line().contains("turns left 199"), true)
+
+  agent2.cfg.val = obj([("max_turns", jnum(5.0))])
+  agent2.meta.val = obj([
+    ("turn", jnum(2.0)),
+    ("last_context_tokens", jnum(10.0)),
+  ])
+  assert_eq(agent2.status_line().contains("turns left 3"), true)
+
+  agent2.meta.val = obj([
+    ("turn", jnum(9.0)),
+    ("max_turns", jnum(5.0)),
+    ("turns_remaining", jnum(0.0)),
+    ("last_context_tokens", jnum(10.0)),
+  ])
+  assert_eq(agent2.status_line().contains("turns left 0"), true)
+}
+
+///|
+async test "finish: log omits cost and keeps turn count" {
+  let dir = test_temp("finish-log-cost")
+  let agent = Agent::new(dir)
+  agent.meta.val = obj([
+    ("turn", jnum(4.0)),
+    ("cost_usd", jnum(1.25)),
+    ("cost_known", jboolv(true)),
+  ])
+  agent.finish("done", "ok")
+  let log = read_text(dir + "/log/harness.log")
+  assert_eq(log.contains("finished: done after 4 turns"), true)
+  assert_eq(log.contains("$"), false)
+  assert_eq(log.contains("cost"), false)
 }
 ///|
 async test "fhsp: result envelopes carry kind/status and stay on one line" {

@@ -198,7 +198,7 @@ openshell sandbox exec fmb12 -- /sandbox/freehand-mbt.exe \
 
 ```
 10:06:28 start: model=teleai/xing4.1-preview:free effort=high
-10:06:29 turn 1 | context 722 tokens | total in 722 (cached 0) out 22 | 0.028 min elapsed
+10:06:29 turn 1 | turns left 199 | context 722 tokens | total in 722 (cached 0) out 22 | 0.028 min elapsed
 10:06:29 finished: done after 1 turns
 ```
 
@@ -221,8 +221,9 @@ openshell sandbox exec fmb12 -- /sandbox/freehand-mbt.exe \
    `call_model` 已有的 catch 分类重试或上报。
 2. **可执行文件被换掉触发黄金哈希拒绝**。往已跑通的沙箱里覆盖同名路径的 ELF，之后该 binary
    的连接被拒。这是防篡改设计，不是策略问题，见第 3 节。
-3. **状态行的数字与货币显示**（`src/agent3.mbt` 的 `status_line`）。`cost_usd` 为 0 时不再
-   打印金额，计数直接输出 `meta` 原值。
+3. **状态行的数字与成本显示**（`src/agent3.mbt` 的 `status_line`）。计数直接输出 `meta` 原值；
+   自 D-051 起状态行只展示 `turns left N|unlimited` 与 token/上下文/耗时，不再向模型或日志打印 cost；
+   结束日志同样移除 cost，仅保留状态与 turn 数。
 
 排查这类问题时，`log/harness.log` 与 `<session>.trace/requests.jsonl` 是唯一能看到真实原因的
 地方；只靠退出码和 `result.md` 会一路误判。

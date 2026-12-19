@@ -100,13 +100,30 @@ fn context_full_message(self : Agent) -> String {
   "the context no longer fits the model's window" + window_text(self) + " tokens (last request: " + comma(ctx) + " tokens before this turn)"
 }
 
+const MAX_TURNS_DEFAULT : Int32 = 200
+const MAX_TURNS_UNLIMITED : Int32 = 1000000000
+
 fn max_turns_value(cfg : Json) -> Int32 {
   match jget(cfg, "max_turns") {
     Some(Json::Number(d, ..)) => {
       let v = d.to_int()
-      if v > 0 { v } else { 1000000000 }
+      if v > 0 { v } else { MAX_TURNS_UNLIMITED }
     }
-    _ => 1000000000
+    _ => MAX_TURNS_DEFAULT
+  }
+}
+
+///|
+/// Persist the effective turn budget and remaining turns for progress snapshots.
+fn Agent::update_turn_budget_meta(self : Agent, max_turns : Int32, start_turn : Int32) -> Unit {
+  let turn = json_number_of(jget(self.meta.val, "turn"))
+  if max_turns >= MAX_TURNS_UNLIMITED {
+    meta_set(self, "max_turns", jnullv())
+    meta_set(self, "turns_remaining", jnullv())
+  } else {
+    meta_set(self, "max_turns", jnumi(max_turns))
+    let remaining = max_turns - (turn - start_turn)
+    meta_set(self, "turns_remaining", jnumi(if remaining > 0 { remaining } else { 0 }))
   }
 }
 
@@ -187,6 +204,8 @@ pub async fn Agent::handle_refusal(self : Agent, resp : Json) -> String? {
 pub async fn Agent::run_turn(self : Agent) -> (String, String) raise Error {
   let start_turn = json_number_of(jget(self.meta.val, "turn"))
   let max_turns = max_turns_value(self.cfg.val)
+  self.update_turn_budget_meta(max_turns, start_turn)
+  self.save_meta()
   let mut empty_replies = 0
   let mut overflow_compacted = false
   let progress_on = match jget(self.cfg.val, "progress_updates") {
@@ -197,6 +216,8 @@ pub async fn Agent::run_turn(self : Agent) -> (String, String) raise Error {
   while true {
     let turn = json_number_of(jget(self.meta.val, "turn"))
     if turn - start_turn >= max_turns {
+      self.update_turn_budget_meta(max_turns, start_turn)
+      self.save_meta()
       return ("stopped_max_turns", "max_turns=" + max_turns.to_string() + " reached")
     }
     if max_cost_reached(self) {
@@ -207,6 +228,7 @@ pub async fn Agent::run_turn(self : Agent) -> (String, String) raise Error {
     self.flush_notes()
     // queued messages (headless has no interactive queue, kept for parity of the field API)
     meta_set(self, "turn", jnumi(turn + 1))
+    self.update_turn_budget_meta(max_turns, start_turn)
     if !overflow_compacted {
       let _ = self.compact_context(false)
     }
@@ -611,18 +633,44 @@ fn truncate_middle(text : String, limit : Int32, full_path : String) -> String {
 ///|
 pub fn Agent::status_line(self : Agent) -> String {
   let turn = json_number_of(jget(self.meta.val, "turn"))
+  let cfg_max = max_turns_value(self.cfg.val)
+  let turns_left = match jget(self.meta.val, "turns_remaining") {
+    Some(Json::Number(d, ..)) => {
+      let r = d.to_int()
+      if cfg_max >= MAX_TURNS_UNLIMITED {
+        "unlimited"
+      } else if r > 0 {
+        r.to_string()
+      } else {
+        "0"
+      }
+    }
+    Some(Json::Null) => "unlimited"
+    _ =>
+      if cfg_max >= MAX_TURNS_UNLIMITED {
+        "unlimited"
+      } else {
+        let budget = match jget(self.meta.val, "max_turns") {
+          Some(Json::Number(d, ..)) => d.to_int()
+          _ => cfg_max
+        }
+        let rem = budget - turn
+        if rem > 0 {
+          rem.to_string()
+        } else {
+          "0"
+        }
+      }
+  }
   let ctx = meta_double(self, "last_context_tokens").to_int()
   let inp = json_number_of(jget(self.meta.val, "input_tokens"))
   let cached = json_number_of(jget(self.meta.val, "cached_tokens"))
   let out = json_number_of(jget(self.meta.val, "output_tokens"))
-  let cost_known = match jget(self.meta.val, "cost_known") {
-    Some(Json::False) => false
-    _ => true
-  }
-  let cost = if cost_known { " | $" + format_fixed(meta_double(self, "cost_usd"), 2) } else { "" }
   let elapsed = (now_ms() / 1000.0 - meta_double(self, "t0")) / 60.0
-  "[harness] turn " + turn.to_string() + " | context " + comma(ctx) + window_text(self) + " tokens | total in " +
-    comma(inp) + " (cached " + comma(cached) + ") out " + comma(out) + cost + " | " + format_fixed(elapsed, 1) + " min elapsed"
+  "[harness] turn " + turn.to_string() + " | turns left " + turns_left + " | context " +
+    comma(ctx) + window_text(self) + " tokens | total in " +
+    comma(inp) + " (cached " + comma(cached) + ") out " + comma(out) + " | " +
+    format_fixed(elapsed, 1) + " min elapsed"
 }
 
 ///|
@@ -707,9 +755,5 @@ pub async fn Agent::finish(self : Agent, status : String, summary : String) -> U
   self.save_transcript(true)
   self.save_meta()
   let turn = json_number_of(jget(self.meta.val, "turn"))
-  let cost = match jget(self.meta.val, "cost_known") {
-    Some(Json::False) => "cost unknown"
-    _ => "$" + format_fixed(meta_double(self, "cost_usd"), 2)
-  }
-  self.log("finished: " + status + " after " + turn.to_string() + " turns, " + cost)
+  self.log("finished: " + status + " after " + turn.to_string() + " turns")
 }
