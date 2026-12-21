@@ -2,7 +2,7 @@
 /// Freehand runtime: one ReAct loop; the model decides everything else, including what stays in its context.
 /// Python original: src/freehand/runtime/agent.py (headless run() path; interactive submit/steer, WebSocket
 /// transport and compaction orchestration are out of this port - see README.md).
-pub const VERSION : String = "0.1.5"
+pub const VERSION : String = "0.1.6"
 
 ///|
 pub const NO_RESULT : String = "[harness] this tool call has no result: the agent process stopped before it returned"
